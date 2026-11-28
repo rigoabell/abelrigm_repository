@@ -201,9 +201,9 @@
     "id": "fcresearch-mem3-copy-lpns",
     "name": "FCResearch MEM3 – Copy LPNs (abelrigm)",
     "category": "FC Research",
-    "summary": "Copy every LPN in the MEM3 results table.",
-    "detail": "Adds a Copy button on the LPN column header. One click copies all LPNs, one per line.",
-    "version": "1.0.0",
+    "summary": "Copy every container or LPN in the MEM3 Inventory table.",
+    "detail": "Adds a Copy button on the Container and LPN column headers of the Inventory table. One click copies that column, one per line.",
+    "version": "1.1.0",
     "runsOn": "qi-fcresearch-na.corp.amazon.com, qifcr.na.aftx.amazonoperations.app, qifcr.eu.aftx.amazonoperations.app, qifcr.fe.aftx.amazonoperations.app",
     "file": "downloads/fcresearch-mem3-copy-lpns.txt",
     "downloadName": "FCResearch MEM3 – Copy LPNs (abelrigm).txt"

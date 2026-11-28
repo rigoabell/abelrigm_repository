@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         FCResearch MEM3 – Copy LPNs (abelrigm)
 // @namespace    gravis-tools
-// @version      1.0.0
-// @description  Adds a Copy button next to the LPN column header on MEM3 results; copies all LPNs (one per line).
+// @version      1.1.0
+// @description  Adds Copy buttons on the Container and LPN headers of the MEM3 Inventory table. Each copies that column, one per line.
 // @author       abelrigm
 // @match        https://qi-fcresearch-na.corp.amazon.com/MEM3/results*
 // @match        https://qifcr.na.aftx.amazonoperations.app/MEM3/results*
@@ -19,8 +19,11 @@
   const LOG_PREFIX = '[FcrMem3CopyLpns]';
   const INVENTORY_TABLE_ID = 'table-inventory';
   const LPN_COLUMN_INDEX = 4;
-  const COPY_BTN_ID = 'fcr-mem3-copy-lpns-btn';
+  const CONTAINER_COLUMN_INDEX = 0;
+  const LPN_BTN_ID = 'fcr-mem3-copy-lpns-btn';
+  const CONTAINER_BTN_ID = 'fcr-mem3-copy-containers-btn';
   const LPN_PATTERN = /^LPN[A-Z0-9]+$/i;
+  const CONTAINER_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{2,}$/;
 
   function normalizeText(text) {
     return (text || '').replace(/\s+/g, ' ').trim();
@@ -31,22 +34,39 @@
     return row.querySelectorAll('td').length > 1;
   }
 
-  function extractLpnsFromInventoryTable(doc = document) {
-    const table = doc.getElementById(INVENTORY_TABLE_ID);
-    if (!table) return [];
+  function columnIndex(headerId, fallback) {
+    const header = document.getElementById(headerId);
+    if (header && header.cellIndex >= 0) return header.cellIndex;
+    return fallback;
+  }
 
+  function columnValues(index, accept, format) {
+    const table = document.getElementById(INVENTORY_TABLE_ID);
+    if (!table) return [];
     const tbody = table.querySelector('tbody');
     if (!tbody) return [];
 
-    const lpns = [];
+    const values = [];
     for (const row of tbody.querySelectorAll('tr')) {
       if (!isDataInventoryRow(row)) continue;
-      const cells = row.querySelectorAll('td');
-      const cell = cells[LPN_COLUMN_INDEX];
-      const value = normalizeText(cell ? cell.textContent : '').toUpperCase();
-      if (LPN_PATTERN.test(value)) lpns.push(value);
+      const cell = row.querySelectorAll('td')[index];
+      const value = normalizeText(cell ? cell.textContent : '');
+      if (!accept(value)) continue;
+      values.push(format ? format(value) : value);
     }
-    return [...new Set(lpns)];
+    return [...new Set(values)];
+  }
+
+  function extractLpnsFromInventoryTable() {
+    return columnValues(columnIndex('inventory-lpn', LPN_COLUMN_INDEX), (value) => {
+      return LPN_PATTERN.test(value.toUpperCase());
+    }, (value) => value.toUpperCase());
+  }
+
+  function extractContainersFromInventoryTable() {
+    return columnValues(columnIndex('inventory-container', CONTAINER_COLUMN_INDEX), (value) => {
+      return CONTAINER_PATTERN.test(value) && !LPN_PATTERN.test(value);
+    });
   }
 
   async function copyText(text) {
@@ -68,42 +88,48 @@
     }, 1400);
   }
 
-  async function copyInventoryLpns(btn) {
-    const lpns = extractLpnsFromInventoryTable();
-    if (!lpns.length) {
-      flashButton(btn, 'No LPNs');
+  async function copyColumn(btn, values, emptyLabel) {
+    if (!values.length) {
+      flashButton(btn, emptyLabel);
       return;
     }
     try {
-      await copyText(lpns.join('\n'));
-      flashButton(btn, `Copied ${lpns.length}`);
+      await copyText(values.join('\n'));
+      flashButton(btn, `Copied ${values.length}`);
     } catch (e) {
       console.warn(LOG_PREFIX, 'copy failed', e);
       flashButton(btn, 'Copy failed');
     }
   }
 
-  function injectCopyButton() {
-    const headerCell = document.getElementById('inventory-lpn');
-    if (!headerCell || headerCell.querySelector(`#${COPY_BTN_ID}`)) return;
-
-    const labelDiv = headerCell.querySelector(':scope > div');
-    if (!labelDiv) return;
+  function injectHeaderButton(headerId, buttonId, title, onCopy) {
+    const headerCell = document.getElementById(headerId);
+    if (!headerCell || headerCell.querySelector(`#${buttonId}`)) return;
+    if (!headerCell.querySelector(':scope > div')) return;
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.id = COPY_BTN_ID;
-    btn.className = 'fcr-mem3-lpn-copy-btn';
+    btn.id = buttonId;
+    btn.className = 'fcr-mem3-copy-btn';
     btn.textContent = 'Copy (abelrigm)';
-    btn.title = 'Copy all LPNs from this table (one per line)';
+    btn.title = title;
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      copyInventoryLpns(btn);
+      onCopy(btn);
     });
 
-    headerCell.classList.add('fcr-mem3-lpn-header-cell');
+    headerCell.classList.add('fcr-mem3-copy-header-cell');
     headerCell.appendChild(btn);
+  }
+
+  function injectCopyButton() {
+    injectHeaderButton('inventory-container', CONTAINER_BTN_ID, 'Copy all container IDs from this table (one per line)', (btn) => {
+      copyColumn(btn, extractContainersFromInventoryTable(), 'No containers');
+    });
+    injectHeaderButton('inventory-lpn', LPN_BTN_ID, 'Copy all LPNs from this table (one per line)', (btn) => {
+      copyColumn(btn, extractLpnsFromInventoryTable(), 'No LPNs');
+    });
   }
 
   function setupCopyButton() {
@@ -114,7 +140,7 @@
     const pollId = setInterval(() => {
       attempts += 1;
       tryInject();
-      if (document.getElementById(COPY_BTN_ID) || attempts > 80) {
+      if ((document.getElementById(CONTAINER_BTN_ID) && document.getElementById(LPN_BTN_ID)) || attempts > 80) {
         clearInterval(pollId);
       }
     }, 250);
@@ -130,9 +156,9 @@
 
   function injectStyles() {
     const css = `
-      th.fcr-mem3-lpn-header-cell { white-space: nowrap; }
-      th.fcr-mem3-lpn-header-cell > div { display: inline; }
-      #${COPY_BTN_ID} {
+      th.fcr-mem3-copy-header-cell { white-space: nowrap; }
+      th.fcr-mem3-copy-header-cell > div { display: inline; }
+      .fcr-mem3-copy-btn {
         margin-left: 6px;
         padding: 1px 7px;
         font-size: 11px;
@@ -145,11 +171,11 @@
         font-weight: 600;
         color: #1d4ed8;
       }
-      #${COPY_BTN_ID}:hover {
+      .fcr-mem3-copy-btn:hover {
         background: #eff6ff;
         border-color: #1d4ed8;
       }
-      #${COPY_BTN_ID}:disabled {
+      .fcr-mem3-copy-btn:disabled {
         opacity: 0.7;
         cursor: default;
       }
