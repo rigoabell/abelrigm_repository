@@ -10,7 +10,8 @@ const patched = src.replace(
         readFunctionSegment, rememberExtendedBreak, engageExtended,
         extendedBreakStats, extendedBreakOpen, breakWhich, shiftId,
         extendedChecked, breakCalcFinished, clearBreakChecked, reloadBreakChecked,
-        noteExtendedChecked, markBreakCalcFinished
+        noteExtendedChecked, markBreakCalcFinished,
+        resetExtendedShift, restoreShiftEngagements, mergeEngage, loadEngage
     };
 })();`
 );
@@ -106,6 +107,35 @@ assert.equal(after.count, 1);
 assert.equal(after.pct, 100);
 assert.equal(after.rows[0].detail, "Walked them back from break");
 assert.equal(api.engageExtended("99", "", "abelrigm", "again", when), null);
+
+const liveNow = new Date();
+const liveWindows = api.breakWindows(liveNow);
+const firstHit = [{ bucket: "indirect", startMin: liveWindows[0].startMin, endMin: liveWindows[0].startMin + 22 }];
+api.rememberExtendedBreak("41", { segments: firstHit }, liveNow);
+assert.equal(api.engageExtended("41", "sheewash", "abelrigm", "Walked them back", liveNow).detail, "Walked them back");
+const oldFlag = JSON.parse(JSON.stringify(api.loadEngage().flags.filter((row) => row.empId === "41")[0]));
+const later = new Date(liveNow.getTime() + 1000);
+const kept = api.resetExtendedShift(later);
+assert.equal(kept.filter((row) => row.empId === "41").length, 1);
+assert.equal(api.extendedBreakStats(["41"], later).count, 0);
+assert.equal(api.loadEngage().resets[api.shiftId(later)], later.getTime());
+const broughtBack = api.mergeEngage(api.loadEngage(), { flags: [oldFlag], rev: 2, resets: {} });
+assert.equal(broughtBack.flags.some((row) => row.empId === "41"), false);
+api.rememberExtendedBreak("41", { segments: firstHit }, later);
+api.restoreShiftEngagements(kept, later);
+const restored = api.extendedBreakStats(["41"], later);
+assert.equal(restored.count, 1);
+assert.equal(restored.rows[0].detail, "Walked them back");
+assert.equal(restored.rows[0].engagedBy, "abelrigm");
+
+const recalcFn = src.slice(src.indexOf("function requestExtendedRecalc"), src.indexOf("function queueMissingTimes"));
+assert.equal(recalcFn.includes("clearUnengagedFlags"), false);
+const walkFn = src.slice(src.indexOf("async function runExtendedBreaks"), src.indexOf("function requestExtendedRecalc"));
+assert.match(walkFn, /resetExtendedShift\(when\)/);
+assert.match(walkFn, /cycleEmpIds\(\)/);
+assert.match(walkFn, /BREAK_PROGRESS = \{ done: 0, total: ids\.length \}/);
+assert.match(walkFn, /await sleep\(0\)/);
+assert.match(src, /Calculating Extended Breaks ' \+ b\.done \+ ' \/ ' \+ b\.total/);
 
 const bothSegments = [
     { bucket: "indirect", startMin: live[0].startMin, endMin: live[0].startMin + 20 },
