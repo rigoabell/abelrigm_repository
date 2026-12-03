@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Productivity Panel
 // @namespace    https://mem3.amazon.local/
-// @version      1.12.20
+// @version      1.12.22
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @description  Shows each associate's Primary Grading rate, plus total work time and idle time from FCLM Time Details, for each side and the total.
@@ -39,7 +39,7 @@
 
     const WAREHOUSE = 'MEM3';
     const SCRIPT_LABEL = 'Productivity Panel';
-    const SCRIPT_VERSION = '1.12.20';
+    const SCRIPT_VERSION = '1.12.22';
     const SCRIPT_UPDATE_URL = 'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js';
     const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
     const UPDATE_PROMPT_ID = 'mem3-update-prompt';
@@ -1645,7 +1645,7 @@
     }
 
     function emptyEngage() {
-        return { flags: [], rev: 0 };
+        return { flags: [], rev: 0, resets: {} };
     }
 
     function loadEngage() {
@@ -1660,13 +1660,17 @@
         try {
             const doc = JSON.parse(raw);
             if (!doc || !Array.isArray(doc.flags)) return emptyEngage();
+            if (!doc.resets || typeof doc.resets !== 'object') doc.resets = {};
             return doc;
         } catch (e3) {
             return emptyEngage();
         }
     }
 
+    let engageLocalGen = 0;
+
     function saveEngageLocal(doc) {
+        engageLocalGen++;
         const text = JSON.stringify(doc);
         try {
             if (typeof GM_setValue === 'function') GM_setValue(ENGAGE_KEY, text);
@@ -1704,7 +1708,36 @@
                 detail: row.detail || ''
             };
         }).sort(function (a, b) { return String(a.id).localeCompare(String(b.id)); });
-        return JSON.stringify(flags);
+        return JSON.stringify({ resets: engageResets(doc), flags: flags });
+    }
+
+    function engageResets(doc) {
+        const out = {};
+        const map = doc && doc.resets;
+        if (!map || typeof map !== 'object') return out;
+        const keys = Object.keys(map);
+        for (let i = 0; i < keys.length; i++) {
+            const n = Number(map[keys[i]]) || 0;
+            if (n > 0) out[keys[i]] = n;
+        }
+        return out;
+    }
+
+    function combinedResets(local, remote) {
+        const out = engageResets(local);
+        const extra = engageResets(remote);
+        const keys = Object.keys(extra);
+        for (let i = 0; i < keys.length; i++) {
+            if (!out[keys[i]] || extra[keys[i]] > out[keys[i]]) out[keys[i]] = extra[keys[i]];
+        }
+        return out;
+    }
+
+    function flagBeforeReset(row, resets) {
+        if (!row) return true;
+        const cut = resets && resets[row.shiftId] || 0;
+        if (!cut) return false;
+        return (row.flaggedAtMs || 0) < cut;
     }
 
     function engageOn() {
@@ -1754,9 +1787,10 @@
     }
 
     function mergeEngage(local, remote) {
+        const resets = combinedResets(local, remote);
         const byId = Object.create(null);
         function take(row) {
-            if (!row || !row.id) return;
+            if (!row || !row.id || flagBeforeReset(row, resets)) return;
             const prev = byId[row.id];
             const copy = JSON.parse(JSON.stringify(row));
             if (!prev) {
@@ -1795,13 +1829,18 @@
         const ids = Object.keys(byId);
         for (let i = 0; i < ids.length; i++) out.flags.push(byId[ids[i]]);
         out.rev = Math.max((local && local.rev) || 0, (remote && remote.rev) || 0);
+        out.resets = resets;
         return out;
     }
 
     function publishEngageOnce(localDoc, attempt) {
+        const started = engageLocalGen;
         return readSharedEngage().then(function (remote) {
-            const merged = pruneEngage(mergeEngage(localDoc, remote), new Date());
+            if (engageLocalGen !== started) return loadEngage();
+            const current = loadEngage();
+            const merged = pruneEngage(mergeEngage(mergeEngage(localDoc, remote), current), new Date());
             const base = remote.rev || 0;
+            if (engageLocalGen !== started) return loadEngage();
             if (engageSnapshot(merged) === engageSnapshot(remote)) {
                 merged.rev = base;
                 saveEngageLocal(merged);
@@ -1814,11 +1853,13 @@
                     return publishEngageOnce(localDoc, attempt + 1);
                 }
                 return readSharedEngage().then(function (after) {
-                    const checked = pruneEngage(mergeEngage(localDoc, after), new Date());
+                    if (engageLocalGen !== started) return loadEngage();
+                    const checked = pruneEngage(mergeEngage(mergeEngage(localDoc, after), loadEngage()), new Date());
                     if (engageSnapshot(checked) !== engageSnapshot(after)) {
                         if (attempt >= 4) throw new Error('extended breaks write');
                         return publishEngageOnce(localDoc, attempt + 1);
                     }
+                    if (engageLocalGen !== started) return loadEngage();
                     checked.rev = after.rev || merged.rev;
                     saveEngageLocal(checked);
                     return checked;
@@ -1911,7 +1952,68 @@
                 changed = true;
             }
         }
-        if (changed) saveEngage(doc);
+        if (changed) {
+            if (BREAK_BATCH) saveEngageLocal(doc);
+            else saveEngage(doc);
+        }
+    }
+
+    // Recalculate drops this shift's extended-break results. An engagement is
+    // kept here and put back only if that person still has an extended break.
+    function resetExtendedShift(now) {
+        const when = now || new Date();
+        const shift = shiftId(when);
+        const doc = loadEngage();
+        const kept = [];
+        const next = [];
+        const flags = doc.flags || [];
+        for (let i = 0; i < flags.length; i++) {
+            const row = flags[i];
+            if (!row || row.shiftId !== shift) {
+                if (row) next.push(row);
+                continue;
+            }
+            if (row.engagedAtMs) {
+                kept.push({
+                    empId: row.empId || '',
+                    login: row.login || '',
+                    engagedBy: row.engagedBy || '',
+                    engagedAt: row.engagedAt || '',
+                    engagedAtMs: row.engagedAtMs,
+                    detail: row.detail || ''
+                });
+            }
+        }
+        doc.flags = next;
+        if (!doc.resets || typeof doc.resets !== 'object') doc.resets = {};
+        doc.resets[shift] = when.getTime();
+        saveEngageLocal(doc);
+        return kept;
+    }
+
+    function restoreShiftEngagements(kept, now) {
+        if (!kept || !kept.length) return;
+        const shift = shiftId(now || new Date());
+        const doc = loadEngage();
+        let changed = false;
+        const flags = doc.flags || [];
+        for (let k = 0; k < kept.length; k++) {
+            const item = kept[k];
+            for (let i = 0; i < flags.length; i++) {
+                const row = flags[i];
+                if (!row || row.shiftId !== shift || row.engagedAtMs) continue;
+                const sameId = item.empId && row.empId === item.empId;
+                const sameLogin = item.login && row.login === item.login;
+                if (!sameId && !sameLogin) continue;
+                row.engagedBy = item.engagedBy;
+                row.engagedAt = item.engagedAt;
+                row.engagedAtMs = item.engagedAtMs;
+                row.detail = item.detail;
+                changed = true;
+                break;
+            }
+        }
+        if (changed) saveEngageLocal(doc);
     }
 
     // A finished extended-break pass stays on this computer. A refresh paints
@@ -1920,6 +2022,8 @@
     let BREAK_CHECKED = null;
     let BREAK_RUNNING = false;
     let BREAK_FORCE = false;
+    let BREAK_BATCH = false;
+    let BREAK_PROGRESS = null;
 
     function readBreakChecked() {
         if (BREAK_CHECKED) return BREAK_CHECKED;
@@ -1991,25 +2095,6 @@
         const doc = checkedForShift(now);
         doc.finished = true;
         writeBreakChecked();
-    }
-
-    function clearUnengagedFlags(now) {
-        const shift = shiftId(now || new Date());
-        const doc = loadEngage();
-        const keep = [];
-        let changed = false;
-        const flags = doc.flags || [];
-        for (let i = 0; i < flags.length; i++) {
-            const row = flags[i];
-            if (row && row.shiftId === shift && !row.engagedAtMs) {
-                changed = true;
-                continue;
-            }
-            keep.push(row);
-        }
-        if (!changed) return;
-        doc.flags = keep;
-        saveEngage(doc);
     }
 
     function engageExtended(empId, login, by, text, now) {
@@ -2904,6 +2989,7 @@
     }
 
     function extendedCalcProgress() {
+        if (BREAK_PROGRESS && BREAK_PROGRESS.total > 0) return BREAK_PROGRESS;
         const ids = cycleEmpIds();
         const doc = checkedForShift(new Date());
         let done = 0;
@@ -2911,6 +2997,11 @@
             if (doc.ids[ids[i]]) done++;
         }
         return { done: done, total: ids.length };
+    }
+
+    function paintBreakCount() {
+        const node = document.getElementById(FLOOR_SUMMARY_ID);
+        if (node && LAST_SUMMARY) paintSummaryMetrics(node, LAST_SUMMARY);
     }
 
     function breakTimeReady(empId) {
@@ -2946,6 +3037,7 @@
 
     // Idle percent owns the Time Details pages. Extended breaks start only
     // after that pass, and only for associates who are not already saved.
+    // Recalculate clears every saved result and walks every associate again.
     async function runExtendedBreaks(force) {
         if (BREAK_RUNNING) {
             if (force) BREAK_FORCE = true;
@@ -2956,23 +3048,28 @@
             return;
         }
         const when = new Date();
-        if (force) {
-            clearBreakChecked(when);
-            clearUnengagedFlags(when);
-        }
-        const ids = pendingBreakIds(when);
+        const ids = force ? cycleEmpIds() : pendingBreakIds(when);
         if (!ids.length) {
-            const doc = checkedForShift(when);
-            const finished = allBreaksChecked(when);
-            if (doc.finished !== finished) {
-                doc.finished = finished;
-                writeBreakChecked();
+            if (!force) {
+                const doc = checkedForShift(when);
+                const finished = allBreaksChecked(when);
+                if (doc.finished !== finished) {
+                    doc.finished = finished;
+                    writeBreakChecked();
+                }
             }
             return;
         }
+        let kept = null;
+        if (force) {
+            BREAK_FORCE = false;
+            BREAK_BATCH = true;
+            clearBreakChecked(when);
+            kept = resetExtendedShift(when);
+        }
         BREAK_RUNNING = true;
+        BREAK_PROGRESS = { done: 0, total: ids.length };
         paintProgress();
-        await sleep(250);
         try {
             const doc = checkedForShift(when);
             for (let i = 0; i < ids.length; i++) {
@@ -2980,16 +3077,21 @@
                 const record = LAST_TIME[empId];
                 if (record && record.segments) rememberExtendedBreak(empId, record, when);
                 doc.ids[empId] = 1;
+                BREAK_PROGRESS.done = i + 1;
                 paintProgress();
-                if (i % 8 === 7) {
-                    writeBreakChecked();
-                    await sleep(40);
-                }
+                paintBreakCount();
+                if (i % 8 === 7) writeBreakChecked();
+                await sleep(0);
             }
+            if (kept) restoreShiftEngagements(kept, when);
             doc.finished = allBreaksChecked(when);
             writeBreakChecked();
         } finally {
+            const publishReset = !!kept;
+            BREAK_BATCH = false;
             BREAK_RUNNING = false;
+            BREAK_PROGRESS = null;
+            if (publishReset) saveEngage(loadEngage());
             paintProgress();
             try { render(); } catch (e2) { /* the next paint still has the flags */ }
             if (BREAK_FORCE) {
@@ -3000,10 +3102,7 @@
     }
 
     function requestExtendedRecalc() {
-        const when = new Date();
         BREAK_FORCE = true;
-        clearBreakChecked(when);
-        clearUnengagedFlags(when);
         if (BREAK_RUNNING || TIME_LOADING || refreshBusy) return;
         const progress = timeProgress();
         if (progress.total > 0 && progress.done >= progress.total) {
@@ -3011,6 +3110,64 @@
             return;
         }
         refreshData();
+    }
+
+    // After each break window: 10:00 AM, 3:00 PM, 10:00 PM, and 3:00 AM.
+    // One full wipe-and-recalc runs for that clock time, including when the
+    // page is opened later and that time was missed.
+    const BREAK_AUTO_HOURS = [3, 10, 15, 22];
+    const BREAK_AUTO_KEY = 'mem3-extended-auto-v1';
+
+    function breakAutoSlot(now) {
+        const when = now || new Date();
+        const hour = when.getHours();
+        let chosen = null;
+        for (let i = 0; i < BREAK_AUTO_HOURS.length; i++) {
+            const slotHour = BREAK_AUTO_HOURS[i];
+            if (hour > slotHour || hour === slotHour) chosen = slotHour;
+        }
+        const day = new Date(when.getFullYear(), when.getMonth(), when.getDate());
+        if (chosen == null) {
+            day.setDate(day.getDate() - 1);
+            chosen = 22;
+        }
+        return {
+            at: new Date(day.getFullYear(), day.getMonth(), day.getDate(), chosen, 0, 0, 0),
+            id: day.getFullYear() + '-' + leavingPad(day.getMonth() + 1) + '-' +
+                leavingPad(day.getDate()) + '-' + leavingPad(chosen) + '00'
+        };
+    }
+
+    function readBreakAuto() {
+        let raw = '';
+        try {
+            if (typeof GM_getValue === 'function') raw = GM_getValue(BREAK_AUTO_KEY, '') || '';
+        } catch (e) { raw = ''; }
+        if (!raw) {
+            try { raw = localStorage.getItem(BREAK_AUTO_KEY) || ''; } catch (e2) { raw = ''; }
+        }
+        return String(raw || '');
+    }
+
+    function writeBreakAuto(id) {
+        const text = String(id || '');
+        try {
+            if (typeof GM_setValue === 'function') GM_setValue(BREAK_AUTO_KEY, text);
+        } catch (e) { /* the page copy below still records it */ }
+        try { localStorage.setItem(BREAK_AUTO_KEY, text); } catch (e2) { /* storage can be blocked */ }
+    }
+
+    function maybeAutoExtendedBreaks(now) {
+        if (typeof isAssignmentsPage === 'function' && !isAssignmentsPage()) return;
+        const slot = breakAutoSlot(now || new Date());
+        if (!slot || readBreakAuto() === slot.id) return;
+        writeBreakAuto(slot.id);
+        requestExtendedRecalc();
+    }
+
+    function startBreakAuto() {
+        maybeAutoExtendedBreaks(new Date());
+        setInterval(function () { maybeAutoExtendedBreaks(new Date()); }, 20000);
     }
 
     // Between the 5-minute recalcs, a person who just showed up gets an idle
@@ -12580,6 +12737,7 @@
         installNetworkSniffer();
         watchRoute();
         showAssignments();
+        startBreakAuto();
         initLinePairs();
         setInterval(repairBoard, 1000);
         startLeaving();
