@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Productivity Panel
 // @namespace    https://mem3.amazon.local/
-// @version      1.12.21
+// @version      1.12.22
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @description  Shows each associate's Primary Grading rate, plus total work time and idle time from FCLM Time Details, for each side and the total.
@@ -39,7 +39,7 @@
 
     const WAREHOUSE = 'MEM3';
     const SCRIPT_LABEL = 'Productivity Panel';
-    const SCRIPT_VERSION = '1.12.21';
+    const SCRIPT_VERSION = '1.12.22';
     const SCRIPT_UPDATE_URL = 'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js';
     const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
     const UPDATE_PROMPT_ID = 'mem3-update-prompt';
@@ -3110,6 +3110,64 @@
             return;
         }
         refreshData();
+    }
+
+    // After each break window: 10:00 AM, 3:00 PM, 10:00 PM, and 3:00 AM.
+    // One full wipe-and-recalc runs for that clock time, including when the
+    // page is opened later and that time was missed.
+    const BREAK_AUTO_HOURS = [3, 10, 15, 22];
+    const BREAK_AUTO_KEY = 'mem3-extended-auto-v1';
+
+    function breakAutoSlot(now) {
+        const when = now || new Date();
+        const hour = when.getHours();
+        let chosen = null;
+        for (let i = 0; i < BREAK_AUTO_HOURS.length; i++) {
+            const slotHour = BREAK_AUTO_HOURS[i];
+            if (hour > slotHour || hour === slotHour) chosen = slotHour;
+        }
+        const day = new Date(when.getFullYear(), when.getMonth(), when.getDate());
+        if (chosen == null) {
+            day.setDate(day.getDate() - 1);
+            chosen = 22;
+        }
+        return {
+            at: new Date(day.getFullYear(), day.getMonth(), day.getDate(), chosen, 0, 0, 0),
+            id: day.getFullYear() + '-' + leavingPad(day.getMonth() + 1) + '-' +
+                leavingPad(day.getDate()) + '-' + leavingPad(chosen) + '00'
+        };
+    }
+
+    function readBreakAuto() {
+        let raw = '';
+        try {
+            if (typeof GM_getValue === 'function') raw = GM_getValue(BREAK_AUTO_KEY, '') || '';
+        } catch (e) { raw = ''; }
+        if (!raw) {
+            try { raw = localStorage.getItem(BREAK_AUTO_KEY) || ''; } catch (e2) { raw = ''; }
+        }
+        return String(raw || '');
+    }
+
+    function writeBreakAuto(id) {
+        const text = String(id || '');
+        try {
+            if (typeof GM_setValue === 'function') GM_setValue(BREAK_AUTO_KEY, text);
+        } catch (e) { /* the page copy below still records it */ }
+        try { localStorage.setItem(BREAK_AUTO_KEY, text); } catch (e2) { /* storage can be blocked */ }
+    }
+
+    function maybeAutoExtendedBreaks(now) {
+        if (typeof isAssignmentsPage === 'function' && !isAssignmentsPage()) return;
+        const slot = breakAutoSlot(now || new Date());
+        if (!slot || readBreakAuto() === slot.id) return;
+        writeBreakAuto(slot.id);
+        requestExtendedRecalc();
+    }
+
+    function startBreakAuto() {
+        maybeAutoExtendedBreaks(new Date());
+        setInterval(function () { maybeAutoExtendedBreaks(new Date()); }, 20000);
     }
 
     // Between the 5-minute recalcs, a person who just showed up gets an idle
@@ -12679,6 +12737,7 @@
         installNetworkSniffer();
         watchRoute();
         showAssignments();
+        startBreakAuto();
         initLinePairs();
         setInterval(repairBoard, 1000);
         startLeaving();

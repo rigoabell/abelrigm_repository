@@ -11,7 +11,8 @@ const patched = src.replace(
         extendedBreakStats, extendedBreakOpen, breakWhich, shiftId,
         extendedChecked, breakCalcFinished, clearBreakChecked, reloadBreakChecked,
         noteExtendedChecked, markBreakCalcFinished,
-        resetExtendedShift, restoreShiftEngagements, mergeEngage, loadEngage
+        resetExtendedShift, restoreShiftEngagements, mergeEngage, loadEngage,
+        breakAutoSlot
     };
 })();`
 );
@@ -136,6 +137,23 @@ assert.match(walkFn, /cycleEmpIds\(\)/);
 assert.match(walkFn, /BREAK_PROGRESS = \{ done: 0, total: ids\.length \}/);
 assert.match(walkFn, /await sleep\(0\)/);
 assert.match(src, /Calculating Extended Breaks ' \+ b\.done \+ ' \/ ' \+ b\.total/);
+assert.match(src, /BREAK_AUTO_HOURS = \[3, 10, 15, 22\]/);
+assert.match(src, /startBreakAuto\(\)/);
+const autoFn = src.slice(src.indexOf("function maybeAutoExtendedBreaks"), src.indexOf("function startBreakAuto"));
+assert.match(autoFn, /requestExtendedRecalc\(\)/);
+
+function slotAt(day, hour, minute) {
+    return new Date(2026, 11, day, hour, minute, 0);
+}
+assert.equal(api.breakAutoSlot(slotAt(3, 2, 59)).id, "2026-12-02-2200");
+assert.equal(api.breakAutoSlot(slotAt(3, 3, 0)).id, "2026-12-03-0300");
+assert.equal(api.breakAutoSlot(slotAt(3, 9, 59)).id, "2026-12-03-0300");
+assert.equal(api.breakAutoSlot(slotAt(3, 10, 0)).id, "2026-12-03-1000");
+assert.equal(api.breakAutoSlot(slotAt(3, 14, 59)).id, "2026-12-03-1000");
+assert.equal(api.breakAutoSlot(slotAt(3, 15, 0)).id, "2026-12-03-1500");
+assert.equal(api.breakAutoSlot(slotAt(3, 21, 59)).id, "2026-12-03-1500");
+assert.equal(api.breakAutoSlot(slotAt(3, 22, 0)).id, "2026-12-03-2200");
+assert.equal(api.breakAutoSlot(slotAt(3, 23, 30)).id, "2026-12-03-2200");
 
 const bothSegments = [
     { bucket: "indirect", startMin: live[0].startMin, endMin: live[0].startMin + 20 },
