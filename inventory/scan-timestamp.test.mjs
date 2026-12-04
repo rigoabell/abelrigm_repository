@@ -5,7 +5,7 @@ import vm from "node:vm";
 const src = fs.readFileSync(new URL("../docs/downloads/peculiar-line-flush.txt", import.meta.url), "utf8");
 const patched = src.replace(
   /\n\}\)\(\);\s*$/,
-  "\n  globalThis.__plf = { scanRecord, historyRecord, dashboardSheetRows, dashboardBook, recordsFromBook, recordsFromLegacy, mergeRecords, fileRecordsWithScanTimes, workbookBytes, workbookFromXlsx, eolWorkbook, shiftKey, parseDetailsText, outerLocationLabel, priorOuterLabel, fileDate, mergeShiftRecords, backgroundDropzone, scanBurstKeys, moveBadPhrase, moveScanAccepted, moveDropAccepted, moveBatchContainerAccepted, moveCheckDue, moveTabStillOpen, halfHourSlot, moveCheckDone, markMoveCheck, continueSessionPrompt, continueSessionYes, continueSessionTarget, itServiceLoginLabel, isMenuLauncherHref, itServiceStillOnChooser, itServiceMenuWait, dropFailWait, moveIsScanPage, movePageReady, moveWorkflowScore, moveWorkflowPick, stationsDropPrompt, normalizeSavedDropzones, dropzoneDebugView };\n})();\n"
+  "\n  globalThis.__plf = { scanRecord, historyRecord, dashboardSheetRows, dashboardBook, recordsFromBook, recordsFromLegacy, mergeRecords, fileRecordsWithScanTimes, workbookBytes, workbookFromXlsx, eolWorkbook, shiftKey, parseDetailsText, outerLocationLabel, priorOuterLabel, fileDate, mergeShiftRecords, backgroundDropzone, scanBurstKeys, moveBadPhrase, moveScanAccepted, moveDropAccepted, moveBatchContainerAccepted, moveCheckDue, moveTabStillOpen, halfHourSlot, moveCheckDone, markMoveCheck, continueSessionPrompt, continueSessionYes, continueSessionTarget, itServiceLoginLabel, isMenuLauncherHref, itServiceStillOnChooser, isMaaskLoginPage, itServiceMenuWait, dropFailWait, moveIsScanPage, movePageReady, moveWorkflowScore, moveWorkflowPick, stationsDropPrompt, normalizeSavedDropzones, dropzoneDebugView };\n})();\n"
 );
 
 const window = { addEventListener() {}, top: null, self: null };
@@ -193,7 +193,7 @@ assert.equal(locationOnly.length, 3);
 assert.match(src, /OUTER LOCATION/);
 assert.equal(src.includes('id="dashboard"'), false);
 assert.equal(src.includes("function dashboardHtml"), false);
-assert.match(src, /@version\s+2\.10\.19/);
+assert.match(src, /@version\s+2\.10\.20/);
 assert.equal(api.itServiceLoginLabel("IT Service Login"), true);
 assert.equal(api.itServiceLoginLabel("  IT Service Login  "), true);
 assert.equal(api.itServiceLoginLabel("Login with MAASK"), false);
@@ -203,6 +203,15 @@ assert.equal(api.isMenuLauncherHref("https://menu.na.aft.amazonoperations.app/do
 assert.equal(api.isMenuLauncherHref("https://menu.na.aft.amazonoperations.app/midway/login"), false);
 assert.equal(api.itServiceStillOnChooser("https://d34wrqb3xn2znf.cloudfront.net/idp-selection?redirect_uri=1"), true);
 assert.equal(api.itServiceStillOnChooser("https://menu.na.aft.amazonoperations.app/MEM3"), false);
+assert.equal(api.isMaaskLoginPage("https://oidc.prod.na.maask.amazonoperations.com/authentication/index.html?next=%2Fauthorization%3Fclient_id%3Dfit%26state%3D7119ec78-2d3b-4802-9f78-550d1302ac3d"), true);
+assert.equal(api.isMaaskLoginPage("https://oidc.prod.na.maask.amazonoperations.com/authentication/index.html?next=%2Fauthorization%3Fstate%3Dea000dab-bc73-4d80-8a6d-ef0f3b5c18a2"), true);
+assert.equal(api.isMaaskLoginPage("https://other.maask.amazonoperations.com/authentication/index.html"), true);
+assert.equal(api.isMaaskLoginPage("https://oidc.prod.na.example.amazonoperations.com/authentication/index.html"), true);
+assert.equal(api.isMaaskLoginPage("https://d34wrqb3xn2znf.cloudfront.net/idp-selection?data=%5B%7B%22id%22%3A%22maask-prod-na%22%7D%5D"), false);
+assert.equal(api.isMaaskLoginPage("https://menu.na.aft.amazonoperations.app/MEM3"), false);
+assert.match(src, /maask\\\.amazonoperations\\\.com/);
+assert.match(src, /plf\.chooserHold/);
+assert.match(src, /location\.replace\(LOGIN_URL\)/);
 assert.equal(api.itServiceMenuWait(true), 1000);
 assert.equal(api.itServiceMenuWait(false), 1000);
 assert.equal(api.dropFailWait(false, 0), 6000);
