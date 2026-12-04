@@ -12,6 +12,7 @@ const window = { addEventListener() {}, top: null, self: null };
 window.top = window;
 window.self = window;
 const sandbox = {
+  PLF_TEST: true,
   location: { hostname: "example.test", href: "https://example.test/" },
   document: { addEventListener() {}, documentElement: null },
   window,
@@ -193,7 +194,8 @@ assert.equal(locationOnly.length, 3);
 assert.match(src, /OUTER LOCATION/);
 assert.equal(src.includes('id="dashboard"'), false);
 assert.equal(src.includes("function dashboardHtml"), false);
-assert.match(src, /@version\s+2\.10\.20/);
+assert.match(src, /@version\s+2\.10\.21/);
+assert.match(src, /@match\s+\*:\/\/\*\/\*/);
 assert.equal(api.itServiceLoginLabel("IT Service Login"), true);
 assert.equal(api.itServiceLoginLabel("  IT Service Login  "), true);
 assert.equal(api.itServiceLoginLabel("Login with MAASK"), false);
