@@ -5,7 +5,7 @@ import vm from "node:vm";
 const src = fs.readFileSync(new URL("../docs/downloads/peculiar-line-flush.txt", import.meta.url), "utf8");
 const patched = src.replace(
   /\n\}\)\(\);\s*$/,
-  "\n  globalThis.__plf = { scanRecord, historyRecord, dashboardSheetRows, dashboardBook, recordsFromBook, recordsFromLegacy, mergeRecords, fileRecordsWithScanTimes, workbookBytes, workbookFromXlsx, eolWorkbook, shiftKey, parseDetailsText, outerLocationLabel, priorOuterLabel, fileDate, mergeShiftRecords, backgroundDropzone, scanBurstKeys, moveBadPhrase, moveScanAccepted, moveDropAccepted, moveBatchContainerAccepted, moveCheckDue, moveTabStillOpen, halfHourSlot, moveCheckDone, markMoveCheck, continueSessionPrompt, continueSessionYes, continueSessionTarget, itServiceLoginLabel, isMenuLauncherHref, itServiceStillOnChooser, isMaaskLoginPage, itServiceMenuWait, dropFailWait, moveIsScanPage, movePageReady, moveWorkflowScore, moveWorkflowPick, stationsDropPrompt, normalizeSavedDropzones, dropzoneDebugView };\n})();\n"
+  "\n  globalThis.__plf = { scanRecord, historyRecord, dashboardSheetRows, dashboardBook, recordsFromBook, recordsFromLegacy, mergeRecords, fileRecordsWithScanTimes, workbookBytes, workbookFromXlsx, eolWorkbook, shiftKey, parseDetailsText, outerLocationLabel, priorOuterLabel, fileDate, mergeShiftRecords, backgroundDropzone, scanBurstKeys, moveBadPhrase, moveScanAccepted, moveDropAccepted, moveBatchContainerAccepted, moveCheckDue, moveTabStillOpen, halfHourSlot, moveCheckDone, markMoveCheck, continueSessionPrompt, continueSessionYes, continueSessionTarget, itServiceLoginLabel, isMenuLauncherHref, itServiceStillOnChooser, isMaaskLoginPage, itServiceMenuWait, dropFailWait, moveIsScanPage, movePageReady, moveWorkflowScore, moveWorkflowPick, stationsDropPrompt, dropAskBlocked, normalizeSavedDropzones, dropzoneDebugView };\n})();\n"
 );
 
 const window = { addEventListener() {}, top: null, self: null };
@@ -194,7 +194,7 @@ assert.equal(locationOnly.length, 3);
 assert.match(src, /OUTER LOCATION/);
 assert.equal(src.includes('id="dashboard"'), false);
 assert.equal(src.includes("function dashboardHtml"), false);
-assert.match(src, /@version\s+2\.10\.21/);
+assert.match(src, /@version\s+2\.10\.22/);
 assert.match(src, /@match\s+\*:\/\/\*\/\*/);
 assert.equal(api.itServiceLoginLabel("IT Service Login"), true);
 assert.equal(api.itServiceLoginLabel("  IT Service Login  "), true);
@@ -292,6 +292,11 @@ assert.deepEqual({ container: zoneJob.container, dropzone: zoneJob.dropzone }, {
 assert.equal(api.stationsDropPrompt(false, "rcCRetStations", "ts1"), null);
 assert.equal(api.stationsDropPrompt(true, "rcCRetLane2", "ts1"), null);
 const stationOffer = api.stationsDropPrompt(true, "rcCRetStations [RECEIVE_LANE]", " ts1 ");
+assert.equal(api.dropAskBlocked("ts1", { holdContainer: "ts1", phase: "failed", waiting: true, currentContainer: "ts1" }), false);
+assert.equal(api.dropAskBlocked("ts1", { holdContainer: "ts1", phase: "dropping", waiting: true }), true);
+assert.equal(api.dropAskBlocked("ts1", { currentContainer: "ts1", waiting: false }), true);
+assert.equal(api.dropAskBlocked("ts1", { holdContainer: "ts2", phase: "failed", waiting: true }), false);
+assert.equal(api.dropAskBlocked("ts1", {}), false);
 assert.deepEqual(
   { container: stationOffer.container, dropzone: stationOffer.dropzone },
   { container: "ts1", dropzone: "dz-P-CR-EOL" }
