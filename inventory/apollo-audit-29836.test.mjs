@@ -13,7 +13,7 @@ function loadCore() {
   assert.ok(start >= 0 && end > start, "core markers");
   const body = source.slice(start + "/* core:start */".length, end);
   return new Function(`${body}
-    return { headerLabel, isLpnHeader, lpnColumn, uniqueRecentLpns, recentLpnDetails };
+    return { headerLabel, isLpnHeader, lpnColumn, uniqueRecentLpns, recentLpnDetails, resolveAuditLpns };
   `)();
 }
 
@@ -56,7 +56,14 @@ test("reads dates when DataTables headers are blank and the LPN label is an aria
 });
 
 test("userscript loads history LPNs instead of generating them", () => {
-  assert.match(source, /@version\s+1\.3\.1/);
+  assert.match(source, /@version\s+1\.4\.0/);
+  assert.match(source, /const HISTORY_TIMEOUT_MS = 10000/);
+  assert.doesNotMatch(source, /45000|40000/);
+  assert.match(source, /const LAST_LPNS_KEY = "apollo29836LastHistoryLpns"/);
+  assert.match(source, /function clearLogins\(\) \{\s*saveLogins\(\[\]\);\s*\}/);
+  assert.doesNotMatch(source, /removeItem\(LAST_LPNS_KEY\)/);
+  assert.match(source, /apollo-helper-run-all/);
+  assert.match(source, /const RUN_ALL_KEY = "apollo29836RunAll"/);
   assert.match(source, /apollo-helper-pick/);
   assert.match(source, /function getAuditTarget/);
   assert.match(source, /apollo29836-lpn/);
@@ -64,4 +71,60 @@ test("userscript loads history LPNs instead of generating them", () => {
   assert.doesNotMatch(source, /function fillRandomLpns|function generateRandomLpn|LPNN\$\{/);
   assert.match(source, /attachShadow/);
   assert.match(source, /Run next audit/);
+  assert.match(source, /Run all/);
+});
+
+test("a history timeout reuses the previous audit LPNs", () => {
+  const previous = [
+    { lpn: "LPNNJ6XPTRZJX", date: "2026-11-05 15:29:26" },
+    { lpn: "LPNNJ6BR39P8R", date: "2026-11-05 15:10:39" },
+    { lpn: "LPNNH6Q93ZCSL", date: "2026-10-29 09:32:05" },
+  ];
+  assert.deepEqual(
+    core.resolveAuditLpns({ lpns: [], details: [], empty: false, error: "Timed out waiting for inventory history." }, previous),
+    {
+      details: previous,
+      lpns: previous.map((item) => item.lpn),
+      source: "previous-audit",
+      timedOut: true,
+    },
+  );
+  assert.deepEqual(
+    core.resolveAuditLpns({ lpns: [], details: [], empty: false, error: "Inventory history did not finish loading." }, previous).source,
+    "previous-audit",
+  );
+});
+
+test("a loaded empty history does not reuse the previous audit LPNs", () => {
+  const previous = [{ lpn: "LPNNJ6XPTRZJX", date: "" }];
+  const resolved = core.resolveAuditLpns(
+    { lpns: [], details: [], empty: true, error: "" },
+    previous,
+  );
+  assert.deepEqual(resolved.lpns, []);
+  assert.equal(resolved.timedOut, false);
+});
+
+test("live inventory history replaces the fallback", () => {
+  const previous = [{ lpn: "LPNNJ6XPTRZJX", date: "old" }];
+  const resolved = core.resolveAuditLpns(
+    {
+      lpns: ["LPNNJ6BR39P8R"],
+      details: [{ lpn: "LPNNJ6BR39P8R", date: "2026-11-05 15:10:39" }],
+      empty: false,
+      error: "",
+    },
+    previous,
+  );
+  assert.equal(resolved.source, "inventory-history");
+  assert.deepEqual(resolved.lpns, ["LPNNJ6BR39P8R"]);
+});
+
+test("a timeout with no saved LPNs submits nothing", () => {
+  const resolved = core.resolveAuditLpns(
+    { lpns: [], details: [], empty: false, error: "Timed out waiting for inventory history." },
+    [],
+  );
+  assert.deepEqual(resolved.lpns, []);
+  assert.equal(resolved.timedOut, true);
 });

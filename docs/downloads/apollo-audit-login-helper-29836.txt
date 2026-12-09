@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Apollo Audit Login Helper 29836 (abelrigm)
 // @namespace    https://apollo-audit.corp.amazon.com/
-// @version      1.3.1
-// @description  Audit 29836 desk. Paste a QuickSight queue, fill the audit, and load LPN 1–3 from that associate's FC Research inventory history.
+// @version      1.4.0
+// @description  Audit 29836 desk. Paste a QuickSight queue, fill the audit, and load LPN 1–3 from inventory history. History times out at 10 seconds and reuses the previous audit's LPNs. Run all continues until the last associate.
 // @match        https://apollo-audit.corp.amazon.com/audits/new*
 // @match        https://qifcr.na.aftx.amazonoperations.app/*
 // @match        https://qifcr.eu.aftx.amazonoperations.app/*
@@ -28,8 +28,10 @@
 (function () {
   "use strict";
 
-  const SCRIPT = { name: "Apollo Audit Login Helper 29836", version: "1.3.1" };
+  const SCRIPT = { name: "Apollo Audit Login Helper 29836", version: "1.4.0" };
   const STORAGE_KEY = "apolloAuditSavedLogins29836";
+  const LAST_LPNS_KEY = "apollo29836LastHistoryLpns";
+  const RUN_ALL_KEY = "apollo29836RunAll";
   const ENGAGEMENT_NOTES_STORAGE_KEY = "apolloAuditSavedEngagementNotes29836";
   const ASSOCIATE_COMMENTS_STORAGE_KEY = "apolloAuditSavedAssociateComments29836";
   const PANEL_ID = "apollo-audit-login-helper-29836";
@@ -47,11 +49,15 @@
     allowSubmit: false,
     running: false,
     submitTimer: 0,
+    cancelRun: false,
+    resumeStarted: false,
+    nextRunTimer: 0,
   };
 
   /** Set true when ready for hands-off submit after RUN. */
   const AUTO_SUBMIT = true;
   const POST_FILL_SUBMIT_DELAY_MS = 1500;
+  const HISTORY_TIMEOUT_MS = 10000;
 
   const PRIMARY_ROLE_SELECT_ID = "audit_properties_What is the associate's primary role";
   const BARRIER_SELECT_ID = "audit_properties_Was a barrier identified";
@@ -276,6 +282,41 @@
       const date = dateColumn >= 0 && row ? String(row[dateColumn] || "").replace(/\s+/g, " ").trim() : "";
       return { lpn, date };
     });
+  }
+
+  function collectLpns(items) {
+    const saved = [];
+    const seen = new Set();
+    for (const item of items || []) {
+      const lpn = String(item?.lpn || item || "").replace(/\s+/g, "").toUpperCase();
+      if (!looksLikeLpn(lpn) || seen.has(lpn)) {
+        continue;
+      }
+      seen.add(lpn);
+      saved.push({ lpn, date: String(item?.date || "").trim() });
+      if (saved.length >= 3) {
+        break;
+      }
+    }
+    return saved;
+  }
+
+  function resolveAuditLpns(history, previous) {
+    const fromDetails = collectLpns(history?.details);
+    const live = fromDetails.length ? fromDetails : collectLpns(history?.lpns);
+    if (live.length) {
+      return { details: live, lpns: live.map((item) => item.lpn), source: "inventory-history", timedOut: false };
+    }
+    const error = String(history?.error || "");
+    const timedOut = !history?.empty && /timed out|did not finish loading/i.test(error);
+    if (!timedOut) {
+      return { details: [], lpns: [], source: "", timedOut: false };
+    }
+    const saved = collectLpns(previous);
+    if (!saved.length) {
+      return { details: [], lpns: [], source: "", timedOut: true };
+    }
+    return { details: saved, lpns: saved.map((item) => item.lpn), source: "previous-audit", timedOut: true };
   }
   /* core:end */
 
@@ -796,6 +837,42 @@
     saveLogins([]);
   }
 
+  function loadLastLpns() {
+    try {
+      return normalizeStoredLpns(JSON.parse(localStorage.getItem(LAST_LPNS_KEY) || "[]")).slice(0, 3);
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function saveLastLpns(details) {
+    const lpns = normalizeStoredLpns(details).slice(0, 3);
+    if (!lpns.length) {
+      return;
+    }
+    localStorage.setItem(LAST_LPNS_KEY, JSON.stringify(lpns));
+  }
+
+  function loadRunAll() {
+    try {
+      return sessionStorage.getItem(RUN_ALL_KEY) === "1";
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function setRunAll(active) {
+    try {
+      if (active) {
+        sessionStorage.setItem(RUN_ALL_KEY, "1");
+      } else {
+        sessionStorage.removeItem(RUN_ALL_KEY);
+      }
+    } catch (error) {
+      // Run all stays on this page when storage is blocked.
+    }
+  }
+
   function markLoginAudited(login, audited) {
     const normalized = normalizeLogin(login);
     if (!normalized) {
@@ -928,8 +1005,11 @@
       auditTypeId: new URLSearchParams(location.search).get("audit_type_id"),
       flags: {
         autoSubmit: AUTO_SUBMIT,
+        historyTimeoutMs: HISTORY_TIMEOUT_MS,
+        runAll: loadRunAll(),
         lastError: STATE.lastError,
       },
+      lastLpns: loadLastLpns(),
       queue: {
         total: saved.length,
         audited: saved.filter((entry) => entry.audited).length,
@@ -1055,6 +1135,20 @@
         cursor: pointer;
       }
       .apollo-helper-run:disabled { opacity: 0.6; cursor: wait; }
+      .apollo-helper-actions { display: grid; grid-template-columns: 1.4fr 0.8fr; gap: 8px; }
+      .apollo-helper-run-all {
+        width: 100%;
+        border: 1px solid #c2410c;
+        border-radius: 10px;
+        padding: 10px 12px;
+        background: #fff7ed;
+        color: #c2410c;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .apollo-helper-run-all.is-stop { background: #1c1917; color: #fff; border-color: #1c1917; }
+      .apollo-helper-run-all:disabled { opacity: 0.55; cursor: default; }
+      .apollo-helper-fallback { margin-top: 8px; font-size: 11px; color: #9a3412; word-break: break-word; }
       .apollo-helper-status { min-height: 16px; margin-top: 8px; font-size: 12px; color: #57534e; }
       .apollo-helper-status.is-ok { color: #047857; }
       .apollo-helper-status.is-error { color: #b91c1c; }
@@ -1150,6 +1244,20 @@
     }
     if (runButton && !STATE.running) {
       runButton.textContent = next ? `Run ${next.login}` : "Run next audit";
+    }
+    const runAllButton = panel.querySelector(".apollo-helper-run-all");
+    if (runAllButton) {
+      const active = loadRunAll();
+      runAllButton.textContent = active ? "Stop" : "Run all";
+      runAllButton.classList.toggle("is-stop", active);
+      runAllButton.disabled = !active && !next;
+    }
+    const fallback = panel.querySelector(".apollo-helper-fallback");
+    if (fallback) {
+      const saved = loadLastLpns();
+      fallback.textContent = saved.length
+        ? `Kept after wipe: ${saved.map((item) => item.lpn).join(" · ")}`
+        : "The last audit's LPNs are kept here and survive a wipe.";
     }
     if (pick) {
       pick.textContent = "";
@@ -1458,14 +1566,16 @@
 
   async function fulfillHistoryJob(job) {
     gmSetValue(HISTORY_JOB_KEY, { ...job, status: "running", updatedAt: Date.now() });
+    const deadline = (job.createdAt || Date.now()) + HISTORY_TIMEOUT_MS;
+    const remaining = () => Math.max(0, deadline - Date.now());
     let result;
     try {
-      const snap = await waitForHistoryTable(document, window, 40000);
+      const snap = await waitForHistoryTable(document, window, remaining());
       result = historyResultFromSnapshot(snap);
-      if (result.empty) {
+      if (result.empty && remaining() > 500) {
         const widened = await widenHistoryRange();
         if (widened) {
-          const next = await waitForHistoryTable(document, window, 20000);
+          const next = await waitForHistoryTable(document, window, remaining());
           const widenedResult = historyResultFromSnapshot(next);
           widenedResult.report = { ...(widenedResult.report || {}), widened: true };
           result = widenedResult;
@@ -1473,6 +1583,9 @@
       }
     } catch (error) {
       result = { lpns: [], details: [], empty: false, settled: false, error: String(error?.message || error), report: null };
+    }
+    if (result && !result.lpns.length && !result.empty && remaining() <= 0) {
+      result = { ...result, settled: false, error: "Timed out waiting for inventory history." };
     }
     gmSetValue(HISTORY_JOB_KEY, {
       ...job,
@@ -1518,9 +1631,11 @@
       const timer = window.setTimeout(() => finish({
         lpns: [],
         details: [],
+        empty: false,
+        settled: false,
         error: "Timed out waiting for inventory history.",
         report: null,
-      }), 45000);
+      }), HISTORY_TIMEOUT_MS);
 
       function finish(result) {
         if (settled) {
@@ -1633,6 +1748,131 @@
     );
   }
 
+  function historyMissMessage(login, history, resolved) {
+    if (resolved?.timedOut) {
+      return `History timed out and no previous LPNs are saved. ${login} was not submitted.`;
+    }
+    return history?.error || `No inventory-history LPNs for ${login}. Not submitted.`;
+  }
+
+  function historyReadyMessage(login, resolved, runAll) {
+    const prefix = runAll ? "Run all: " : "";
+    if (resolved.source === "previous-audit") {
+      return `${prefix}History timed out. Using ${resolved.lpns.length} LPNs from the previous audit for ${login}.`;
+    }
+    return `${prefix}${resolved.lpns.length} history LPNs ready for ${login}.`;
+  }
+
+  function applyResolvedHistory(panel, login, history) {
+    const resolved = resolveAuditLpns(history, loadLastLpns());
+    if (resolved.source === "inventory-history") {
+      saveLastLpns(resolved.details);
+    }
+    if (!resolved.lpns.length) {
+      return resolved;
+    }
+    fillHistoryLpns(resolved.details);
+    STATE.applied = { login, lpns: resolved.lpns, details: resolved.details, source: resolved.source };
+    rememberLpns(login, resolved.details);
+    renderPanel(panel);
+    return resolved;
+  }
+
+  function stopRunAll(panel) {
+    setRunAll(false);
+    STATE.cancelRun = true;
+    window.clearTimeout(STATE.submitTimer);
+    STATE.submitTimer = 0;
+    window.clearInterval(STATE.nextRunTimer);
+    STATE.nextRunTimer = 0;
+    setStatus(panel, "Run all stopped.", "ok");
+    renderPanel(panel);
+  }
+
+  function auditFormReady() {
+    return Boolean(
+      getLoginInput()
+      && document.getElementById("audit-submit")
+      && document.getElementById(PRIMARY_ROLE_SELECT_ID)
+      && document.getElementById(LPN_INPUT_IDS[0])
+    );
+  }
+
+  function watchForNextRun(panel, submittedLogin) {
+    window.clearInterval(STATE.nextRunTimer);
+    if (typeof STATE.nextRunStop === "function") {
+      window.removeEventListener("pagehide", STATE.nextRunStop);
+    }
+    const started = Date.now();
+    const stop = () => {
+      window.clearInterval(STATE.nextRunTimer);
+      STATE.nextRunTimer = 0;
+      window.removeEventListener("pagehide", stop);
+      STATE.nextRunStop = null;
+    };
+    STATE.nextRunStop = stop;
+    window.addEventListener("pagehide", stop);
+    STATE.nextRunTimer = window.setInterval(() => {
+      if (!loadRunAll()) {
+        stop();
+        return;
+      }
+      if (STATE.running || Date.now() - started < 2500) {
+        return;
+      }
+      if (Date.now() - started > 20000) {
+        stop();
+        return;
+      }
+      const loginNow = normalizeLogin(getLoginInput()?.value);
+      const advanced = isApolloAuditPage() && auditFormReady() && loginNow !== submittedLogin;
+      if (!advanced) {
+        return;
+      }
+      stop();
+      if (!getAuditTarget().entry) {
+        setRunAll(false);
+        setStatus(panel, "Run all finished.", "ok");
+        renderPanel(panel);
+        return;
+      }
+      void runNextAudit(panel);
+    }, 500);
+  }
+
+  async function resumeRunAll(panel) {
+    if (STATE.resumeStarted || !loadRunAll()) {
+      return;
+    }
+    STATE.resumeStarted = true;
+    const started = Date.now();
+    while (!auditFormReady()) {
+      if (!loadRunAll()) {
+        STATE.resumeStarted = false;
+        return;
+      }
+      if (Date.now() - started > 20000) {
+        STATE.resumeStarted = false;
+        setStatus(panel, "Run all is waiting for the next audit form.", "error");
+        renderPanel(panel);
+        return;
+      }
+      await sleep(400);
+    }
+    await sleep(800);
+    if (!loadRunAll() || STATE.running) {
+      return;
+    }
+    if (!getAuditTarget().entry) {
+      setRunAll(false);
+      setStatus(panel, "Run all finished.", "ok");
+      renderPanel(panel);
+      return;
+    }
+    setStatus(panel, "Run all is starting the next audit…", "busy");
+    void runNextAudit(panel);
+  }
+
   async function applyHistoryAndSubmit(panel, login, submitButton) {
     STATE.running = true;
     setStatus(panel, `Reading inventory history for ${login}…`, "busy");
@@ -1640,15 +1880,19 @@
       const history = await fetchAssociateHistory(login);
       STATE.lastHistory = { at: new Date().toISOString(), login, ...history };
       diag("submit history", STATE.lastHistory);
-      if (!history.lpns.length) {
-        setStatus(panel, history.error || `No inventory-history LPNs for ${login}. Not submitted.`, "error");
+      const resolved = applyResolvedHistory(panel, login, history);
+      if (!resolved.lpns.length) {
+        const message = historyMissMessage(login, history, resolved);
+        STATE.lastError = message;
+        diag("history miss", { login, error: message });
+        setStatus(panel, message, "error");
+        if (loadRunAll()) {
+          setRunAll(false);
+        }
+        renderPanel(panel);
         return;
       }
-      fillHistoryLpns(history.details);
-      STATE.applied = { login, lpns: history.lpns, details: history.details };
-      rememberLpns(login, history.details);
-      renderPanel(panel);
-      setStatus(panel, `Using ${history.lpns.length} history LPNs for ${login}.`, "ok");
+      setStatus(panel, historyReadyMessage(login, resolved, loadRunAll()), "ok");
       STATE.allowSubmit = true;
       submitButton.click();
     } catch (error) {
@@ -1656,6 +1900,9 @@
       STATE.lastError = message;
       diag("submit history failed", message);
       setStatus(panel, message, "error");
+      if (loadRunAll()) {
+        setRunAll(false);
+      }
     } finally {
       STATE.running = false;
     }
@@ -1677,8 +1924,9 @@
     const form = document.getElementById("audits-form");
     if (form && typeof form.reportValidity === "function" && !form.reportValidity()) {
       STATE.allowSubmit = false;
+      setRunAll(false);
       alert("Apollo Audit Helper 29836: form validation failed before submit.");
-      return;
+      return false;
     }
 
     const submitButton = document.getElementById("audit-submit");
@@ -1688,74 +1936,96 @@
       }
       STATE.allowSubmit = true;
       submitButton.click();
-      return;
+      return true;
     }
 
     STATE.allowSubmit = false;
+    setRunAll(false);
     alert("Apollo Audit Helper 29836: submit button was not found.");
+    return false;
   }
 
   async function runNextAudit(panel) {
     if (STATE.running) {
       return;
     }
+    STATE.cancelRun = false;
     consumePendingText(panel);
     const nextEntry = getAuditTarget().entry;
     if (!nextEntry) {
-      setStatus(panel, "No unaudited associates left in the queue.", "ok");
+      if (loadRunAll()) {
+        setRunAll(false);
+        setStatus(panel, "Run all finished.", "ok");
+      } else {
+        setStatus(panel, "No unaudited associates left in the queue.", "ok");
+      }
+      renderPanel(panel);
       return;
     }
 
+    const startedRunAll = loadRunAll();
     const runButton = panel.querySelector(".apollo-helper-run");
     STATE.running = true;
     if (runButton) {
       runButton.disabled = true;
     }
-    setStatus(panel, `Reading inventory history for ${nextEntry.login}…`, "busy");
+    setStatus(
+      panel,
+      `${startedRunAll ? "Run all: " : ""}Reading inventory history for ${nextEntry.login}…`,
+      "busy",
+    );
+    renderPanel(panel);
 
+    let resolved = null;
     try {
       fillLogin(nextEntry.login);
       const opportunities = fillRandomAuditFields(nextEntry);
       const history = await fetchAssociateHistory(nextEntry.login);
       STATE.lastHistory = { at: new Date().toISOString(), login: nextEntry.login, ...history };
-      if (!history.lpns.length) {
+      resolved = applyResolvedHistory(panel, nextEntry.login, history);
+      if (!resolved.lpns.length) {
+        const message = historyMissMessage(nextEntry.login, history, resolved);
         STATE.lastFill = {
           at: new Date().toISOString(),
           login: nextEntry.login,
           attributes: normalizeStoredAttributes(nextEntry.attributes),
           opportunities,
           lpns: [],
-          lpnSource: "inventory-history",
-          error: history.error || "No LPNs",
+          lpnSource: resolved.timedOut ? "timeout" : "inventory-history",
+          error: message,
           autoSubmit: false,
         };
-        STATE.lastError = STATE.lastFill.error;
+        STATE.lastError = message;
         diag("history miss", STATE.lastFill);
-        setStatus(panel, history.error || `No inventory-history LPNs for ${nextEntry.login}. Not submitted.`, "error");
+        if (loadRunAll()) {
+          setRunAll(false);
+        }
+        setStatus(panel, message, "error");
         renderPanel(panel);
         return;
       }
 
-      fillHistoryLpns(history.details);
-      STATE.applied = { login: nextEntry.login, lpns: history.lpns, details: history.details };
-      rememberLpns(nextEntry.login, history.details);
       STATE.lastFill = {
         at: new Date().toISOString(),
         login: nextEntry.login,
         attributes: normalizeStoredAttributes(nextEntry.attributes),
         opportunities,
-        lpns: history.lpns,
-        lpnSource: "inventory-history",
+        lpns: resolved.lpns,
+        lpnSource: resolved.source,
         autoSubmit: AUTO_SUBMIT,
       };
       STATE.lastError = null;
       diag("run fill", STATE.lastFill);
+      setStatus(panel, historyReadyMessage(nextEntry.login, resolved, loadRunAll() || startedRunAll), "ok");
       renderPanel(panel);
-      setStatus(panel, `${history.lpns.length} history LPNs ready for ${nextEntry.login}.`, "ok");
     } catch (error) {
       STATE.lastError = String(error?.message || error);
       diag("run fill failed", STATE.lastError);
+      if (loadRunAll()) {
+        setRunAll(false);
+      }
       setStatus(panel, STATE.lastError, "error");
+      renderPanel(panel);
       return;
     } finally {
       STATE.running = false;
@@ -1764,14 +2034,36 @@
       }
     }
 
+    if (STATE.cancelRun || (startedRunAll && !loadRunAll())) {
+      STATE.cancelRun = false;
+      setStatus(panel, "Run all stopped.", "ok");
+      renderPanel(panel);
+      return;
+    }
+
     if (!AUTO_SUBMIT) {
       return;
     }
 
+    const keepGoing = loadRunAll();
     window.clearTimeout(STATE.submitTimer);
     STATE.submitTimer = window.setTimeout(() => {
       STATE.submitTimer = 0;
-      submitForm();
+      if (STATE.cancelRun || (keepGoing && !loadRunAll())) {
+        STATE.cancelRun = false;
+        setStatus(panel, "Run all stopped.", "ok");
+        renderPanel(panel);
+        return;
+      }
+      if (keepGoing && !loadLogins().some((entry) => !entry.audited && entry.login !== nextEntry.login)) {
+        setRunAll(false);
+      }
+      const submitted = submitForm();
+      if (submitted && loadRunAll()) {
+        watchForNextRun(panel, nextEntry.login);
+      } else {
+        renderPanel(panel);
+      }
     }, POST_FILL_SUBMIT_DELAY_MS);
   }
 
@@ -1798,9 +2090,9 @@
           <span class="apollo-helper-progress"></span>
         </div>
         <h2>Associate desk</h2>
-        <p class="lede">Choose the associate, then Run. LPN 1–3 come from their inventory history.</p>
+        <p class="lede">Run fills one associate. Run all continues through the queue and stops after the last one.</p>
         <div class="bar"><span></span></div>
-        <div class="apollo-helper-mode">${AUTO_SUBMIT ? "Run fills the audit, then submits" : "Run fills the audit. Submit stays manual."}</div>
+        <div class="apollo-helper-mode">${AUTO_SUBMIT ? "History waits 10 seconds. A timeout reuses the previous audit's LPNs, then submits." : "History waits 10 seconds. A timeout reuses the previous audit's LPNs."}</div>
       </header>
       <section class="next">
         <div class="kicker apollo-helper-kicker">Up next</div>
@@ -1808,7 +2100,10 @@
         <div class="apollo-helper-next"></div>
         <div class="apollo-helper-next-meta"></div>
         <ul class="apollo-helper-lpns"></ul>
-        <button class="apollo-helper-run" type="button">Run next audit</button>
+        <div class="apollo-helper-actions">
+          <button class="apollo-helper-run" type="button">Run next audit</button>
+          <button class="apollo-helper-run-all" type="button">Run all</button>
+        </div>
         <div class="apollo-helper-status"></div>
       </section>
       <section class="queue">
@@ -1828,6 +2123,7 @@
           <select class="apollo-helper-origin">${originOptions}</select>
           <input class="apollo-helper-site" value="${loadHistorySite()}" maxlength="8" spellcheck="false" />
         </div>
+        <div class="apollo-helper-fallback"></div>
       </details>
       <div class="foot">
         <button class="apollo-helper-copy-audited" type="button">Copy audited</button>
@@ -1849,6 +2145,7 @@
     const copyUnauditedButton = panel.querySelector(".apollo-helper-copy-unaudited");
     const copyDebugButton = panel.querySelector(".apollo-helper-debug");
     const runButton = panel.querySelector(".apollo-helper-run");
+    const runAllButton = panel.querySelector(".apollo-helper-run-all");
     const clearButton = panel.querySelector(".apollo-helper-clear");
 
     engagementNotesInput.value = loadEngagementNotesList();
@@ -1941,18 +2238,44 @@
       void runNextAudit(panel);
     });
 
+    runAllButton.addEventListener("click", () => {
+      if (loadRunAll()) {
+        stopRunAll(panel);
+        return;
+      }
+      if (!getAuditTarget().entry) {
+        setStatus(panel, "No unaudited associates left in the queue.", "ok");
+        return;
+      }
+      STATE.cancelRun = false;
+      setRunAll(true);
+      renderPanel(panel);
+      if (!STATE.running) {
+        void runNextAudit(panel);
+      }
+    });
+
     clearButton.addEventListener("click", () => {
-      if (!window.confirm("Wipe all saved login history from this browser?")) {
+      if (!window.confirm("Wipe the queue from this browser? The last audit's 3 LPNs stay saved.")) {
         return;
       }
       clearLogins();
       setChosenLogin("");
+      setRunAll(false);
+      STATE.cancelRun = true;
+      window.clearTimeout(STATE.submitTimer);
+      STATE.submitTimer = 0;
+      window.clearInterval(STATE.nextRunTimer);
+      STATE.nextRunTimer = 0;
       renderPanel(panel);
     });
 
     document.body.appendChild(host);
     renderPanel(panel);
     watchAuditForm(panel);
+    if (loadRunAll()) {
+      void resumeRunAll(panel);
+    }
   }
 
   function watchAuditForm(panel) {
