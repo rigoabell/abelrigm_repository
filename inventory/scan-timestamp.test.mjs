@@ -5,7 +5,7 @@ import vm from "node:vm";
 const src = fs.readFileSync(new URL("../docs/downloads/peculiar-line-flush.txt", import.meta.url), "utf8");
 const patched = src.replace(
   /\n\}\)\(\);\s*$/,
-  "\n  globalThis.__plf = { scanRecord, historyRecord, dashboardSheetRows, dashboardBook, recordsFromBook, recordsFromLegacy, mergeRecords, fileRecordsWithScanTimes, workbookBytes, workbookFromXlsx, eolWorkbook, shiftKey, parseDetailsText, outerLocationLabel, priorOuterLabel, fileDate, mergeShiftRecords, backgroundDropzone, scanBurstKeys, moveBadPhrase, moveScanAccepted, moveDropAccepted, moveBatchContainerAccepted, moveCheckDue, moveTabStillOpen, halfHourSlot, moveCheckDone, markMoveCheck, continueSessionPrompt, continueSessionYes, continueSessionTarget, itServiceLoginLabel, isMenuLauncherHref, itServiceStillOnChooser, isMaaskLoginPage, itServiceMenuWait, dropFailWait, moveIsScanPage, movePageReady, moveWorkflowScore, moveWorkflowPick, stationsDropPrompt, dropAskBlocked, normalizeSavedDropzones, dropzoneDebugView };\n})();\n"
+  "\n  globalThis.__plf = { scanRecord, historyRecord, dashboardSheetRows, dashboardBook, recordsFromBook, recordsFromLegacy, mergeRecords, fileRecordsWithScanTimes, workbookBytes, workbookFromXlsx, eolWorkbook, shiftKey, parseDetailsText, outerLocationLabel, priorOuterLabel, fileDate, mergeShiftRecords, backgroundDropzone, scanBurstKeys, moveBadPhrase, moveScanAccepted, moveDropAccepted, moveTabShouldClose, moveBatchContainerAccepted, moveCheckDue, moveTabStillOpen, halfHourSlot, moveCheckDone, markMoveCheck, continueSessionPrompt, continueSessionYes, continueSessionTarget, itServiceLoginLabel, isMenuLauncherHref, itServiceStillOnChooser, isMaaskLoginPage, itServiceMenuWait, dropFailWait, moveIsScanPage, movePageReady, moveWorkflowScore, moveWorkflowPick, stationsDropPrompt, dropAskBlocked, normalizeSavedDropzones, dropzoneDebugView };\n})();\n"
 );
 
 const window = { addEventListener() {}, top: null, self: null };
@@ -194,7 +194,7 @@ assert.equal(locationOnly.length, 3);
 assert.match(src, /OUTER LOCATION/);
 assert.equal(src.includes('id="dashboard"'), false);
 assert.equal(src.includes("function dashboardHtml"), false);
-assert.match(src, /@version\s+2\.10\.22/);
+assert.match(src, /@version\s+2\.10\.23/);
 assert.match(src, /@match\s+\*:\/\/\*\/\*/);
 assert.equal(api.itServiceLoginLabel("IT Service Login"), true);
 assert.equal(api.itServiceLoginLabel("  IT Service Login  "), true);
@@ -366,6 +366,11 @@ assert.equal(api.moveDropAccepted(moved, moved + " 2:22 PM", "dz-P-CR-EOL", "tsA
 assert.equal(api.moveDropAccepted("Scan container to move tsAUD145501", moved + " https://fcmenu-iad-regionalized.corp.amazon.com/", "dz-P-CR-EOL", "tsAUD145501").ok, false);
 assert.equal(api.moveDropAccepted("Scan container to move", "milesele MenumContainertsX0mx1jvvmdz-P-CR-EOL", "dz-P-CR-EOL", "tsX0mx1jvvm").ok, false);
 assert.equal(api.moveDropAccepted("Scan container to move", "Move Successful: Scan another container", "dz-P-CR-EOL", "tsX0mx1jvvm").ok, true);
+assert.equal(api.moveTabShouldClose({ success: false, armed: true }), false);
+assert.equal(api.moveTabShouldClose({ success: true, armed: false }), false);
+assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: false, scriptTab: false, pending: false }), true);
+assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: true, scriptTab: false, pending: false }), false);
+assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: false, scriptTab: true, pending: true }), false);
 assert.equal(api.moveBatchContainerAccepted("Scan container to move", "Scan container to move tsX0mx1jvvm").ok, true);
 assert.equal(api.moveBatchContainerAccepted("Scan container to move", "Scan container to move").ok, false);
 assert.equal(api.moveBatchContainerAccepted("ready", "ready invalid container").ok, false);

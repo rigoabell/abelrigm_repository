@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Peculiar Line Flush
 // @namespace    peculiar-line-flush
-// @version      2.10.22
+// @version      2.10.23
 // @updateURL    https://raw.githubusercontent.com/rigoabell/peculiar-line-flush/main/peculiar-line-flush.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/peculiar-line-flush/main/peculiar-line-flush.user.js
 // @description  Scan containers in Tampermonkey. Looks up Peculiar Inventory and saves each operator’s daily dashboard to the Line Flush Records folder. Each container row includes the time it was scanned, and each location has its own sheet. EOL scans also update a day-shift workbook and a night-shift workbook. Status is Good under 3 days, Caution from 3 days until 5, and Alert at 5 days and over. Ask to dropzone can prompt before sending an rcCRetStations tote to dz-P-CR-EOL.
@@ -61,7 +61,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "2.10.22";
+  const VERSION = "2.10.23";
   const UPDATE_URL =
     "https://raw.githubusercontent.com/rigoabell/peculiar-line-flush/main/peculiar-line-flush.user.js";
   const SCRIPT_NAME = "Peculiar Line Flush";
@@ -2661,6 +2661,13 @@
     return { ok: true, error: "" };
   }
 
+  function moveTabShouldClose(state) {
+    if (state?.success !== true || state?.armed !== true) return false;
+    if (state?.working === true) return false;
+    if (state?.scriptTab === true && state?.pending === true) return false;
+    return true;
+  }
+
   function moveIsScanPage(href, title) {
     if (/404|not found/i.test(cellText(title))) return false;
     try {
@@ -3414,6 +3421,15 @@
   let moveBeatTimer = 0;
   let moveDrainTimer = 0;
   const moveTabId = Math.random().toString(36).slice(2);
+  let moveArmedClose = false;
+  function scriptedDropPending() {
+    const pack = GM_getValue(KEYS.dropzoneQueue, null);
+    const cursor = Number(GM_getValue(KEYS.dropzoneCursor, 0)) || 0;
+    return (Array.isArray(pack?.jobs) ? pack.jobs : []).some((job) => job && Number(job.n) > cursor);
+  }
+  function armMoveClose() {
+    if (!moveSuccessOnScreen()) moveArmedClose = true;
+  }
   function moveSuccessOnScreen() {
     const nodes = document.querySelectorAll("span.success-step-value");
     for (const node of nodes) {
@@ -3423,12 +3439,7 @@
   }
   async function closeMoveTabWhenDone() {
     const succeeded = moveSuccessOnScreen();
-    if (Number(GM_getValue("plf.moveCheckHold", 0)) > 0 && !succeeded) return;
-    const pack = GM_getValue(KEYS.dropzoneQueue, null);
-    const cursor = Number(GM_getValue(KEYS.dropzoneCursor, 0)) || 0;
-    const pending = (Array.isArray(pack?.jobs) ? pack.jobs : []).filter((job) => job && Number(job.n) > cursor);
-    if (pending.length && !succeeded) return;
-    if (!moveSawJob && !succeeded && Date.now() - moveWorkerAt < 8000) return;
+    if (!succeeded) return;
     if (closeMoveTabWhenDone.closing) return;
     closeMoveTabWhenDone.closing = true;
     clearInterval(moveBeatTimer);
@@ -3506,12 +3517,21 @@
       moveWorkerStarted = true;
       moveWorkerAt = Date.now();
       blockFcMenuOpen();
+      const maybeCloseMoveTab = () => {
+        if (closeMoveTabWhenDone.closing) return true;
+        armMoveClose();
+        if (!moveTabShouldClose({
+          success: moveSuccessOnScreen(),
+          armed: moveArmedClose,
+          working: drainDropzones.working === true,
+          scriptTab: moveSawJob === true,
+          pending: scriptedDropPending(),
+        })) return false;
+        closeMoveTabWhenDone();
+        return true;
+      };
       const beat = () => {
-        if (closeMoveTabWhenDone.closing) return;
-        if (moveSuccessOnScreen() && !drainDropzones.working) {
-          closeMoveTabWhenDone();
-          return;
-        }
+        if (maybeCloseMoveTab()) return;
         disarmFcMenuControls();
         noteMoveLanded();
         GM_setValue(KEYS.dropzoneHeartbeat, Date.now());
@@ -3525,7 +3545,10 @@
       };
       beat();
       moveBeatTimer = setInterval(beat, HEARTBEAT_MS);
-      moveDrainTimer = setInterval(() => drainDropzones(), 1000);
+      moveDrainTimer = setInterval(() => {
+        if (maybeCloseMoveTab()) return;
+        drainDropzones();
+      }, 1000);
       GM_addValueChangeListener(KEYS.dropzoneQueue, () => {
         drainDropzones();
       });
