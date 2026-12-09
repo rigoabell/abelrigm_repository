@@ -368,9 +368,10 @@ assert.equal(api.moveDropAccepted("Scan container to move", "milesele MenumConta
 assert.equal(api.moveDropAccepted("Scan container to move", "Move Successful: Scan another container", "dz-P-CR-EOL", "tsX0mx1jvvm").ok, true);
 assert.equal(api.moveTabShouldClose({ success: false, armed: true }), false);
 assert.equal(api.moveTabShouldClose({ success: true, armed: false }), false);
-assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: false, scriptTab: false, pending: false }), true);
-assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: true, scriptTab: false, pending: false }), false);
-assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: false, scriptTab: true, pending: true }), false);
+assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: false, scriptOwned: false, pending: false }), false);
+assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: false, scriptOwned: true, pending: false }), true);
+assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: true, scriptOwned: true, pending: false }), false);
+assert.equal(api.moveTabShouldClose({ success: true, armed: true, working: false, scriptOwned: true, pending: true }), false);
 assert.equal(api.moveBatchContainerAccepted("Scan container to move", "Scan container to move tsX0mx1jvvm").ok, true);
 assert.equal(api.moveBatchContainerAccepted("Scan container to move", "Scan container to move").ok, false);
 assert.equal(api.moveBatchContainerAccepted("ready", "ready invalid container").ok, false);
