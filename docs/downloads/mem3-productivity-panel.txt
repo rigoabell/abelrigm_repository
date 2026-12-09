@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Productivity Panel
 // @namespace    https://mem3.amazon.local/
-// @version      1.12.20
+// @version      1.12.21
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @description  Shows each associate's Primary Grading rate, plus total work time and idle time from FCLM Time Details, for each side and the total.
@@ -39,7 +39,7 @@
 
     const WAREHOUSE = 'MEM3';
     const SCRIPT_LABEL = 'Productivity Panel';
-    const SCRIPT_VERSION = '1.12.20';
+    const SCRIPT_VERSION = '1.12.21';
     const SCRIPT_UPDATE_URL = 'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js';
     const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
     const UPDATE_PROMPT_ID = 'mem3-update-prompt';
@@ -9959,10 +9959,53 @@
         return out;
     }
 
+    function stableJson(value) {
+        if (Array.isArray(value)) {
+            let out = '[';
+            for (let i = 0; i < value.length; i++) {
+                if (i) out += ',';
+                out += stableJson(value[i]);
+            }
+            return out + ']';
+        }
+        if (value && typeof value === 'object') {
+            const keys = Object.keys(value).sort();
+            let out = '{';
+            for (let i = 0; i < keys.length; i++) {
+                if (i) out += ',';
+                out += JSON.stringify(keys[i]) + ':' + stableJson(value[keys[i]]);
+            }
+            return out + '}';
+        }
+        return JSON.stringify(value);
+    }
+
     function leavingBody(doc) {
         const copy = JSON.parse(JSON.stringify(doc || emptyLeaving()));
         delete copy.rev;
-        return JSON.stringify(copy);
+        const shifts = copy.shifts || {};
+        Object.keys(shifts).forEach(function (id) {
+            shifts[id] = (shifts[id] || []).slice().sort(function (a, b) {
+                return String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
+            });
+        });
+        function sortEvents(bucket, keyOf) {
+            const map = copy[bucket] || {};
+            Object.keys(map).forEach(function (id) {
+                map[id] = (map[id] || []).slice().sort(function (a, b) {
+                    return String(keyOf(a)).localeCompare(String(keyOf(b)));
+                });
+            });
+        }
+        sortEvents('activity', function (item) {
+            return ((item && item.at) || '') + '|' + ((item && item.by) || '') + '|' + ((item && item.text) || '');
+        });
+        sortEvents('runs', function (item) {
+            return ((item && item.at) || '') + '|' + ((item && item.by) || '') + '|' +
+                ((item && item.kind) || '') + '|' + ((item && item.summary) || '') + '|' +
+                ((item && item.login) || '');
+        });
+        return stableJson(copy);
     }
 
     function shareRequest(method, extra) {
@@ -10008,7 +10051,7 @@
 
     function publishLeavingOnce(localDoc, attempt) {
         return readSharedLeaving().then(function (remote) {
-            const merged = mergeLeaving(localDoc, remote);
+            const merged = mergeLeaving(mergeLeaving(localDoc, loadLeaving()), remote);
             const base = remote.rev || 0;
             if (leavingBody(merged) === leavingBody(remote)) {
                 merged.rev = base;
@@ -10021,8 +10064,16 @@
                     if (attempt >= 4) throw new Error('gist conflict');
                     return publishLeavingOnce(localDoc, attempt + 1);
                 }
-                saveLeavingLocal(merged);
-                return merged;
+                return readSharedLeaving().then(function (after) {
+                    const checked = mergeLeaving(merged, after);
+                    if (leavingBody(checked) !== leavingBody(after)) {
+                        if (attempt >= 4) throw new Error('shared list write');
+                        return publishLeavingOnce(merged, attempt + 1);
+                    }
+                    checked.rev = after.rev || merged.rev;
+                    saveLeavingLocal(checked);
+                    return checked;
+                });
             });
         });
     }
@@ -10973,9 +11024,10 @@
     }
 
     function notesBody(doc) {
-        const copy = JSON.parse(JSON.stringify(doc || emptyNotes()));
-        delete copy.rev;
-        return JSON.stringify(copy);
+        const notes = ((doc && doc.notes) || []).slice().sort(function (a, b) {
+            return String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
+        });
+        return stableJson({ notes: notes });
     }
 
     function notesRequest(method, extra) {
@@ -11022,7 +11074,7 @@
 
     function publishNotesOnce(localDoc, attempt) {
         return readSharedNotes().then(function (remote) {
-            const merged = pruneNotes(mergeNotes(localDoc, remote), new Date());
+            const merged = pruneNotes(mergeNotes(mergeNotes(localDoc, loadNotes()), remote), new Date());
             const base = remote.rev || 0;
             if (notesBody(merged) === notesBody(remote)) {
                 merged.rev = base;
@@ -11035,8 +11087,16 @@
                     if (attempt >= 4) throw new Error('notes conflict');
                     return publishNotesOnce(localDoc, attempt + 1);
                 }
-                saveNotesLocal(merged);
-                return merged;
+                return readSharedNotes().then(function (after) {
+                    const checked = pruneNotes(mergeNotes(merged, after), new Date());
+                    if (notesBody(checked) !== notesBody(after)) {
+                        if (attempt >= 4) throw new Error('shared notes write');
+                        return publishNotesOnce(merged, attempt + 1);
+                    }
+                    checked.rev = after.rev || merged.rev;
+                    saveNotesLocal(checked);
+                    return checked;
+                });
             });
         });
     }
