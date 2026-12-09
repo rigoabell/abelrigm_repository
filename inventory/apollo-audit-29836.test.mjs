@@ -13,7 +13,16 @@ function loadCore() {
   assert.ok(start >= 0 && end > start, "core markers");
   const body = source.slice(start + "/* core:start */".length, end);
   return new Function(`${body}
-    return { headerLabel, isLpnHeader, lpnColumn, uniqueRecentLpns, recentLpnDetails, resolveAuditLpns };
+    return {
+      headerLabel,
+      isLpnHeader,
+      lpnColumn,
+      uniqueRecentLpns,
+      recentLpnDetails,
+      resolveAuditLpns,
+      historyLpnsFromHtml,
+      discoverHistoryUrls,
+    };
   `)();
 }
 
@@ -56,7 +65,10 @@ test("reads dates when DataTables headers are blank and the LPN label is an aria
 });
 
 test("userscript loads history LPNs instead of generating them", () => {
-  assert.match(source, /@version\s+1\.4\.0/);
+  assert.match(source, /@version\s+1\.4\.1/);
+  assert.match(source, /GM_xmlhttpRequest/);
+  assert.match(source, /function wakeHistoryPage/);
+  assert.match(source, /active: true/);
   assert.match(source, /const HISTORY_TIMEOUT_MS = 10000/);
   assert.doesNotMatch(source, /45000|40000/);
   assert.match(source, /const LAST_LPNS_KEY = "apollo29836LastHistoryLpns"/);
@@ -127,4 +139,33 @@ test("a timeout with no saved LPNs submits nothing", () => {
   );
   assert.deepEqual(resolved.lpns, []);
   assert.equal(resolved.timedOut, true);
+});
+
+test("reads the three newest LPNs from inventory-history HTML", () => {
+  const html = `
+    <table id="table-inventory-history">
+      <thead><tr>
+        <th>Date (CST)</th><th>OP</th><th>RS</th><th>ASIN</th><th>FNSku</th><th>FCSku</th><th>LPN</th><th>Person</th>
+      </tr></thead>
+      <tbody>
+        <tr><td>2026-12-09 09:40:25</td><td>R</td><td></td><td>A</td><td>A</td><td>Z</td><td>LPNNJ6B92NHG6</td><td>williejf</td></tr>
+        <tr><td>2026-12-09 09:40:25</td><td>R</td><td></td><td>A</td><td>A</td><td>Z</td><td>LPNNJ6B92NHG6</td><td>williejf</td></tr>
+        <tr><td>2026-12-03 15:54:25</td><td>R</td><td></td><td>A</td><td>A</td><td>Z</td><td>LPNNJ6HRBWC98</td><td>williejf</td></tr>
+        <tr><td>2026-12-03 11:11:54</td><td>R</td><td></td><td>A</td><td>A</td><td>Z</td><td>LPNNH6W4GDTM8</td><td>williejf</td></tr>
+      </tbody>
+    </table>`;
+  assert.deepEqual(core.historyLpnsFromHtml(html, 3), [
+    { lpn: "LPNNJ6B92NHG6", date: "2026-12-09 09:40:25" },
+    { lpn: "LPNNJ6HRBWC98", date: "2026-12-03 15:54:25" },
+    { lpn: "LPNNH6W4GDTM8", date: "2026-12-03 11:11:54" },
+  ]);
+  assert.deepEqual(core.historyLpnsFromHtml("<p>no table</p>", 3), []);
+});
+
+test("finds an inventory-history section URL in the results page", () => {
+  const html = `<div data-url="/MEM3/sections/inventory-history?s=tellisgm"></div>`;
+  assert.deepEqual(
+    core.discoverHistoryUrls(html, "https://qifcr.na.aftx.amazonoperations.app/MEM3/results?s=tellisgm"),
+    ["https://qifcr.na.aftx.amazonoperations.app/MEM3/sections/inventory-history?s=tellisgm"],
+  );
 });

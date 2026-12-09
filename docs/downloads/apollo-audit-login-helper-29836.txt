@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Apollo Audit Login Helper 29836 (abelrigm)
 // @namespace    https://apollo-audit.corp.amazon.com/
-// @version      1.4.0
+// @version      1.4.1
 // @description  Audit 29836 desk. Paste a QuickSight queue, fill the audit, and load LPN 1–3 from inventory history. History times out at 10 seconds and reuses the previous audit's LPNs. Run all continues until the last associate.
 // @match        https://apollo-audit.corp.amazon.com/audits/new*
 // @match        https://qifcr.na.aftx.amazonoperations.app/*
@@ -13,6 +13,7 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_openInTab
+// @grant        GM_xmlhttpRequest
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @connect      qifcr.na.aftx.amazonoperations.app
@@ -28,7 +29,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT = { name: "Apollo Audit Login Helper 29836", version: "1.4.0" };
+  const SCRIPT = { name: "Apollo Audit Login Helper 29836", version: "1.4.1" };
   const STORAGE_KEY = "apolloAuditSavedLogins29836";
   const LAST_LPNS_KEY = "apollo29836LastHistoryLpns";
   const RUN_ALL_KEY = "apollo29836RunAll";
@@ -97,6 +98,7 @@
 
   const earlyHistoryJobId = readHistoryJobId();
   if (earlyHistoryJobId) {
+    wakeHistoryPage();
     try {
       sessionStorage.setItem(HISTORY_MARK, earlyHistoryJobId);
     } catch (error) {
@@ -282,6 +284,135 @@
       const date = dateColumn >= 0 && row ? String(row[dateColumn] || "").replace(/\s+/g, " ").trim() : "";
       return { lpn, date };
     });
+  }
+
+  function extractHistoryTable(html) {
+    const source = String(html || "");
+    const openRe = /<table\b(?=[^>]*\bid\s*=\s*["']table-inventory-history["'])[^>]*>/i;
+    const open = openRe.exec(source);
+    if (!open) {
+      return "";
+    }
+    const lower = source.toLowerCase();
+    let depth = 1;
+    let index = open.index + open[0].length;
+    while (index < source.length && depth > 0) {
+      const nextOpen = lower.indexOf("<table", index);
+      const nextClose = lower.indexOf("</table>", index);
+      if (nextClose < 0) {
+        return "";
+      }
+      if (nextOpen !== -1 && nextOpen < nextClose) {
+        depth += 1;
+        index = nextOpen + 6;
+      } else {
+        depth -= 1;
+        index = nextClose + 8;
+      }
+    }
+    return source.slice(open.index, index);
+  }
+
+  function htmlRowCells(rowHtml) {
+    const cells = [];
+    const re = /<t([hd])\b([^>]*)>([\s\S]*?)<\/t\1>/gi;
+    let match;
+    while ((match = re.exec(rowHtml))) {
+      cells.push({ attrs: match[2] || "", text: headerLabel(match[3]) });
+    }
+    return cells;
+  }
+
+  function htmlRows(fragment) {
+    const rows = [];
+    const re = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    let match;
+    while ((match = re.exec(fragment))) {
+      rows.push(htmlRowCells(match[1]));
+    }
+    return rows;
+  }
+
+  function labelFromHtmlCell(cell) {
+    const visible = headerLabel(cell.text);
+    if (visible) {
+      return visible;
+    }
+    const aria = /aria-label\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(cell.attrs || "");
+    if (aria) {
+      return headerLabel(aria[1] || aria[2] || "");
+    }
+    return "";
+  }
+
+  function parseHistoryTableHtml(html) {
+    const table = extractHistoryTable(html);
+    if (!table) {
+      return { found: false, headers: [], rows: [], rowCount: 0, emptyMessage: "" };
+    }
+    const theadMatch = table.match(/<thead\b[^>]*>([\s\S]*?)<\/thead>/i);
+    const tbodyMatch = table.match(/<tbody\b[^>]*>([\s\S]*?)<\/tbody>/i);
+    const headerRows = htmlRows(theadMatch ? theadMatch[1] : "");
+    const bodySource = tbodyMatch ? tbodyMatch[1] : table.replace(theadMatch ? theadMatch[0] : "", "");
+    let headers = [];
+    for (const row of headerRows) {
+      const texts = row.map((cell) => labelFromHtmlCell(cell));
+      if (texts.some((text) => isLpnHeader(text))) {
+        headers = texts;
+        break;
+      }
+    }
+    if (!headers.length && headerRows.length) {
+      headers = headerRows[headerRows.length - 1].map((cell) => labelFromHtmlCell(cell));
+    }
+    const rows = [];
+    let emptyMessage = "";
+    for (const row of htmlRows(bodySource)) {
+      const texts = row.map((cell) => cell.text);
+      const joined = texts.join(" ").toLowerCase();
+      const isEmpty = row.some((cell) => /dataTables_empty/i.test(cell.attrs));
+      if (isEmpty || /no matching records|no data available/.test(joined)) {
+        emptyMessage = texts.join(" ").trim();
+        continue;
+      }
+      if (texts.filter(Boolean).length < 2) {
+        continue;
+      }
+      rows.push(texts);
+    }
+    return { found: true, headers, rows, rowCount: rows.length, emptyMessage };
+  }
+
+  function historyLpnsFromHtml(html, limit) {
+    const parsed = parseHistoryTableHtml(html);
+    if (!parsed.found || !parsed.rowCount) {
+      return [];
+    }
+    return recentLpnDetails(parsed.headers, parsed.rows, limit || 3);
+  }
+
+  function discoverHistoryUrls(html, base) {
+    const found = [];
+    const re = /(?:href|src|action|data-[\w-]+)\s*=\s*(["'])([^"']*inventory[-_]history[^"']*)\1|["']([^"']{0,400}inventory[-_]history[^"']{0,400})["']/gi;
+    let match;
+    while ((match = re.exec(String(html || ""))) && found.length < 4) {
+      const raw = match[2] || match[3] || "";
+      if (!/^(?:https?:\/\/|\/)/i.test(raw)) {
+        continue;
+      }
+      try {
+        const absolute = new URL(raw, base);
+        if (absolute.protocol !== "https:" && absolute.protocol !== "http:") {
+          continue;
+        }
+        if (!found.includes(absolute.href)) {
+          found.push(absolute.href);
+        }
+      } catch (error) {
+        // Ignore fragments that are not URLs.
+      }
+    }
+    return found;
   }
 
   function collectLpns(items) {
@@ -1433,9 +1564,120 @@
       if (section && win) {
         const top = section.getBoundingClientRect().top + (win.scrollY || win.pageYOffset || 0);
         win.scrollTo(0, Math.max(0, top - 40));
+        if (typeof section.scrollIntoView === "function") {
+          section.scrollIntoView();
+        }
+      }
+      if (win) {
+        win.dispatchEvent(new Event("scroll"));
+        win.dispatchEvent(new Event("resize"));
+        win.dispatchEvent(new Event("focus"));
+      }
+      if (doc) {
+        doc.dispatchEvent(new Event("visibilitychange"));
       }
     } catch (error) {
       // Scrolling only nudges a lazy section into view.
+    }
+  }
+
+  function wakeHistoryPage() {
+    const defineGetter = (object, key, value) => {
+      try {
+        Object.defineProperty(object, key, { configurable: true, get: () => value });
+      } catch (error) {
+        // A locked property still leaves the other wake-up hooks in place.
+      }
+    };
+    try {
+      defineGetter(Document.prototype, "hidden", false);
+      defineGetter(Document.prototype, "webkitHidden", false);
+      defineGetter(Document.prototype, "visibilityState", "visible");
+      defineGetter(Document.prototype, "webkitVisibilityState", "visible");
+      Document.prototype.hasFocus = function () {
+        return true;
+      };
+    } catch (error) {
+      // Visibility can stay hidden. The requestAnimationFrame hook still runs.
+    }
+
+    window.requestAnimationFrame = function (callback) {
+      return window.setTimeout(() => callback(Date.now()), 0);
+    };
+    window.cancelAnimationFrame = function (id) {
+      window.clearTimeout(id);
+    };
+
+    function intersectingEntry(target) {
+      let rect = {
+        top: 0,
+        left: 0,
+        bottom: 900,
+        right: 1400,
+        width: 1400,
+        height: 900,
+        x: 0,
+        y: 0,
+        toJSON() {
+          return {};
+        },
+      };
+      try {
+        if (target && typeof target.getBoundingClientRect === "function") {
+          rect = target.getBoundingClientRect();
+        }
+      } catch (error) {
+        // A stand-in rectangle still counts as on screen.
+      }
+      return {
+        target,
+        isIntersecting: true,
+        intersectionRatio: 1,
+        boundingClientRect: rect,
+        intersectionRect: rect,
+        rootBounds: null,
+        time: Date.now(),
+      };
+    }
+
+    function ImmediateObserver(callback) {
+      this._callback = typeof callback === "function" ? callback : function () {};
+      this._entries = [];
+    }
+    ImmediateObserver.prototype.observe = function (target) {
+      this._entries.push(intersectingEntry(target));
+      const entries = this._entries.slice();
+      window.setTimeout(() => this._callback(entries, this), 0);
+    };
+    ImmediateObserver.prototype.unobserve = function () {};
+    ImmediateObserver.prototype.disconnect = function () {
+      this._entries = [];
+    };
+    ImmediateObserver.prototype.takeRecords = function () {
+      return this._entries.slice();
+    };
+    window.IntersectionObserver = ImmediateObserver;
+
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        const context = new AudioCtx();
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        gain.gain.value = 0.00001;
+        oscillator.connect(gain);
+        gain.connect(context.destination);
+        oscillator.start();
+      }
+    } catch (error) {
+      // Silent audio only keeps a background tab's timers awake.
+    }
+    try {
+      if (window.opener && !window.opener.closed) {
+        window.opener.focus();
+      }
+    } catch (error) {
+      // The history tab stays in front until it closes.
     }
   }
 
@@ -1564,6 +1806,117 @@
     return job;
   }
 
+  function historyDataTable() {
+    const $ = window.jQuery || window.$;
+    if (typeof $ !== "function" || !$.fn) {
+      return null;
+    }
+    const plugin = $.fn.dataTable || $.fn.DataTable;
+    if (!plugin || typeof plugin.isDataTable !== "function") {
+      return null;
+    }
+    try {
+      if (!plugin.isDataTable("#table-inventory-history")) {
+        return null;
+      }
+      const node = $("#table-inventory-history");
+      if (typeof node.DataTable === "function") {
+        return node.DataTable();
+      }
+      if (typeof node.dataTable === "function") {
+        const table = node.dataTable();
+        return table && typeof table.api === "function" ? table.api() : null;
+      }
+    } catch (error) {
+      return null;
+    }
+    return null;
+  }
+
+  function cellText(value) {
+    if (value == null) {
+      return "";
+    }
+    if (typeof value === "object" && value.nodeType) {
+      return headerLabel(value.textContent);
+    }
+    return headerLabel(value);
+  }
+
+  function rowsFromHistoryApi() {
+    const api = historyDataTable();
+    if (!api || typeof api.rows !== "function" || typeof api.columns !== "function") {
+      return null;
+    }
+    try {
+      const headers = api.columns().header().toArray().map((cell) => domHeaderLabel(cell));
+      const indexes = api.rows({ order: "current", search: "applied" }).indexes().toArray();
+      const rows = indexes.map((rowIndex) => {
+        const data = api.row(rowIndex).data();
+        if (Array.isArray(data)) {
+          return data.map((cell) => cellText(cell));
+        }
+        return headers.map((_header, column) => cellText(api.cell(rowIndex, column).data()));
+      });
+      if (!rows.length) {
+        return null;
+      }
+      return { headers, rows };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async function revealMoreHistoryRows(deadline) {
+    const api = historyDataTable();
+    if (!api || typeof api.page !== "function") {
+      return false;
+    }
+    let info = null;
+    try {
+      info = api.page.info();
+    } catch (error) {
+      return false;
+    }
+    if (!info || info.recordsDisplay <= info.length) {
+      return false;
+    }
+    const target = Math.min(info.recordsDisplay || 0, 200);
+    if (!target || target === info.length) {
+      return false;
+    }
+    await new Promise((resolve) => {
+      const timer = window.setTimeout(resolve, Math.max(400, Math.min(4000, deadline - Date.now())));
+      try {
+        const done = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        if (typeof api.one === "function") {
+          api.one("draw", done);
+        }
+        api.page.len(target).draw(false);
+      } catch (error) {
+        window.clearTimeout(timer);
+        resolve();
+      }
+    });
+    return true;
+  }
+
+  function resultFromApiRows(apiRows, snap) {
+    return historyResultFromSnapshot({
+      tableFound: true,
+      stable: true,
+      headers: apiRows.headers,
+      rows: apiRows.rows,
+      rowCount: apiRows.rows.length,
+      infoText: snap ? snap.infoText : "",
+      emptyMessage: "",
+      processing: false,
+    });
+  }
+
   async function fulfillHistoryJob(job) {
     gmSetValue(HISTORY_JOB_KEY, { ...job, status: "running", updatedAt: Date.now() });
     const deadline = (job.createdAt || Date.now()) + HISTORY_TIMEOUT_MS;
@@ -1572,6 +1925,19 @@
     try {
       const snap = await waitForHistoryTable(document, window, remaining());
       result = historyResultFromSnapshot(snap);
+      if (result.lpns.length < 3 && remaining() > 700) {
+        const expanded = await revealMoreHistoryRows(deadline);
+        if (expanded) {
+          const apiRows = rowsFromHistoryApi();
+          if (apiRows) {
+            const fromApi = resultFromApiRows(apiRows, snap);
+            fromApi.report = { ...(fromApi.report || {}), source: "datatables" };
+            if (fromApi.lpns.length >= result.lpns.length) {
+              result = fromApi;
+            }
+          }
+        }
+      }
       if (result.empty && remaining() > 500) {
         const widened = await widenHistoryRange();
         if (widened) {
@@ -1603,6 +1969,64 @@
     }, 250);
   }
 
+  function gmGet(url, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      if (typeof GM_xmlhttpRequest !== "function") {
+        reject(new Error("GM_xmlhttpRequest is not available"));
+        return;
+      }
+      GM_xmlhttpRequest({
+        method: "GET",
+        url,
+        timeout: timeoutMs,
+        anonymous: false,
+        onload: (response) => {
+          resolve({
+            status: response.status,
+            finalUrl: response.finalUrl || url,
+            text: response.responseText || "",
+          });
+        },
+        onerror: () => reject(new Error(`Request failed for ${url}`)),
+        ontimeout: () => reject(new Error(`Request timed out for ${url}`)),
+      });
+    });
+  }
+
+  async function readHistoryOverHttp(requestUrl) {
+    const response = await gmGet(requestUrl, 8000);
+    const direct = historyLpnsFromHtml(response.text, 3);
+    if (direct.length) {
+      return {
+        lpns: direct.map((item) => item.lpn),
+        details: direct,
+        empty: false,
+        settled: true,
+        error: "",
+        report: { mode: "http", status: response.status, finalUrl: response.finalUrl },
+      };
+    }
+    for (const sectionUrl of discoverHistoryUrls(response.text, response.finalUrl || requestUrl)) {
+      try {
+        const section = await gmGet(sectionUrl, 6000);
+        const details = historyLpnsFromHtml(section.text, 3);
+        if (details.length) {
+          return {
+            lpns: details.map((item) => item.lpn),
+            details,
+            empty: false,
+            settled: true,
+            error: "",
+            report: { mode: "http-section", status: section.status, finalUrl: section.finalUrl },
+          };
+        }
+      } catch (error) {
+        // The rendered tab is still reading the same associate.
+      }
+    }
+    return { lpns: [], details: [], empty: false, settled: false, error: "", report: { mode: "http" } };
+  }
+
   function fetchAssociateHistory(login) {
     const requestUrl = historyRequestUrl(login);
     if (typeof GM_openInTab !== "function" || typeof GM_getValue !== "function") {
@@ -1621,11 +2045,18 @@
       url.hash = `apollo29836-lpn=${encodeURIComponent(id)}`;
       let tab = null;
       try {
-        tab = GM_openInTab(url.toString(), { active: false, insert: true, setParent: true });
+        tab = GM_openInTab(url.toString(), { active: true, insert: true, setParent: true });
       } catch (error) {
         resolve({ lpns: [], details: [], error: String(error?.message || error), report: null });
         return;
       }
+      void readHistoryOverHttp(requestUrl).then((result) => {
+        if (result && result.lpns && result.lpns.length) {
+          finish(result);
+        }
+      }).catch(() => {
+        // The front tab is still reading inventory history.
+      });
       let settled = false;
       let listenerId = null;
       const timer = window.setTimeout(() => finish({
@@ -1875,7 +2306,7 @@
 
   async function applyHistoryAndSubmit(panel, login, submitButton) {
     STATE.running = true;
-    setStatus(panel, `Reading inventory history for ${login}…`, "busy");
+    setStatus(panel, `Reading inventory history for ${login}. FC Research opens in front so the table can load.`, "busy");
     try {
       const history = await fetchAssociateHistory(login);
       STATE.lastHistory = { at: new Date().toISOString(), login, ...history };
@@ -1971,7 +2402,7 @@
     }
     setStatus(
       panel,
-      `${startedRunAll ? "Run all: " : ""}Reading inventory history for ${nextEntry.login}…`,
+      `${startedRunAll ? "Run all: " : ""}Reading inventory history for ${nextEntry.login}. FC Research opens in front so the table can load.`,
       "busy",
     );
     renderPanel(panel);

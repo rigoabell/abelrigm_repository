@@ -70,8 +70,8 @@
     "name": "Apollo Audit Login Helper 29836 (abelrigm)",
     "category": "Apollo",
     "summary": "Fill Apollo audit 29836, with LPN 1–3 taken from the associate's inventory history.",
-    "detail": "Paste a QuickSight table of login, attribute, and percent. Choose the associate for the next audit, or leave it on the next unaudited person. Run fills audit 29836 and loads the three newest unique LPNs from that associate's FC Research inventory history, then submits. Inventory history waits 10 seconds. A timeout fills LPN 1–3 from the previous audit, and those LPNs stay saved when the queue is wiped. Run all submits each unaudited associate and continues on the next audit until the last one.",
-    "version": "1.4.0",
+    "detail": "Paste a QuickSight table of login, attribute, and percent. Choose the associate for the next audit, or leave it on the next unaudited person. Run fills audit 29836 and loads the three newest unique LPNs from that associate's FC Research inventory history, then submits. The history page is also read directly, and the FC Research tab is brought to the front so its table still loads. Inventory history waits 10 seconds. A timeout fills LPN 1–3 from the previous audit, and those LPNs stay saved when the queue is wiped. Run all submits each unaudited associate and continues on the next audit until the last one.",
+    "version": "1.4.1",
     "runsOn": "apollo-audit.corp.amazon.com",
     "file": "downloads/apollo-audit-login-helper-29836.txt",
     "downloadName": "Apollo Audit Login Helper 29836 (abelrigm).txt"
