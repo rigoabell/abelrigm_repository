@@ -132,6 +132,17 @@
     "downloadName": "MEM3 Control Tower - PS Board (abelrigm).txt"
   },
   {
+    "id": "mem3-ava-andon-dashboard",
+    "name": "MEM3 AVA Andon Dashboard (abelrigm)",
+    "category": "Control Tower",
+    "summary": "AVA Observer dashboard of live andons with who, what, and when from Control Tower.",
+    "detail": "On AVA Observer, shows active andons with associate login, andon type, raised time, station, and open duration. Control Tower Assignments builds the station-to-associate map, including Customer Returns half-shift Station L-SS labels. Keep both tabs open. Views: Active, By AA, History, Summary, and Database. Disable the older MEM3 AVA Andon ↔ Control Tower Matcher script.",
+    "version": "3.0.0",
+    "runsOn": "prod-na.ava.robotics.amazon.dev, beta.control-tower.meta.amazon.dev, control-tower.meta.amazon.dev",
+    "file": "downloads/mem3-ava-andon-dashboard.txt",
+    "downloadName": "MEM3 AVA Andon Dashboard (abelrigm).txt"
+  },
+  {
     "id": "fc-menu-secure-login-helper",
     "name": "FC Menu secure login helper (abelrigm)",
     "category": "FC Menu",
