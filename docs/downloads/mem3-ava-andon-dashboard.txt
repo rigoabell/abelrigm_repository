@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.5.2
+// @version      3.6.0
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login/station from Control Tower. Sized for 150% scale.
+// @description  AVA andon Odd/Even dashboard with CT names and one SharePoint CSV per Day/Night shift in AVA Record.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -14,6 +14,7 @@
 // @connect      raw.githubusercontent.com
 // @connect      control-tower.meta.amazon.dev
 // @connect      beta.control-tower.meta.amazon.dev
+// @connect      amazon-my.sharepoint.com
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
@@ -33,12 +34,16 @@
 
   AVA mounts into the empty Observer column:
     #root … div:nth-of-type(3) > div.col  (the col that is only &nbsp;)
+
+  Shift activity is saved to OneDrive folder AVA Record (one CSV per shift):
+    Day  = 6:00am–5:59pm America/Chicago
+    Night = 6:00pm–5:59am America/Chicago
 */
 
 (function () {
   'use strict';
 
-  const VERSION = '3.5.2';
+  const VERSION = '3.6.0';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -66,9 +71,20 @@
   let promptedUpdateVer = '';
   const TZ = 'America/Chicago';
   const CT_URL = 'https://beta.control-tower.meta.amazon.dev/MEM3/assignments';
+  const SP_SITE = 'https://amazon-my.sharepoint.com/personal/abelrigm_amazon_com';
+  const SP_FOLDER = '/personal/abelrigm_amazon_com/Documents/AVA Record';
+  const SP_FOLDER_URL =
+    'https://amazon-my.sharepoint.com/personal/abelrigm_amazon_com/Documents/AVA%20Record';
+  const SHIFT_LOG_KEY = 'shiftActivity';
+  const SHIFT_SYNC_KEY = 'shiftSync';
+  const SHIFT_SYNC_MS = 60 * 1000;
   const isAVA = /ava\.robotics/.test(location.host);
   const now = () => Date.now();
   const strip0 = (x) => String(x).replace(/^0+(?=\d)/, '');
+  let spDigest = '';
+  let spDigestExp = 0;
+  let shiftSyncInFlight = false;
+  let lastShiftSyncAt = 0;
 
   function stationCodes(text) {
     const found = String(text || '').match(/\d+\s*[-–]\s*\d+/g) || [];
@@ -236,6 +252,378 @@
   // Only keep real associate names (Last, First). Never UPH / IDLE / status.
   function cleanPersonName(n) {
     return extractPersonName(n);
+  }
+
+  function pad2(n) {
+    return String(n).padStart ? String(n).padStart(2, '0') : (n < 10 ? '0' + n : String(n));
+  }
+
+  function chicagoParts(ts) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(ts || Date.now()));
+    const get = function (type) {
+      for (let i = 0; i < parts.length; i++) if (parts[i].type === type) return parts[i].value;
+      return '';
+    };
+    let hour = parseInt(get('hour'), 10);
+    if (hour === 24) hour = 0;
+    return {
+      year: parseInt(get('year'), 10),
+      month: parseInt(get('month'), 10),
+      day: parseInt(get('day'), 10),
+      hour: hour,
+      minute: parseInt(get('minute'), 10) || 0,
+    };
+  }
+
+  function ymdAddDays(y, m, d, delta) {
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    dt.setUTCDate(dt.getUTCDate() + delta);
+    return {
+      year: dt.getUTCFullYear(),
+      month: dt.getUTCMonth() + 1,
+      day: dt.getUTCDate(),
+    };
+  }
+
+  // Day 6:00am–5:59pm · Night 6:00pm–5:59am (America/Chicago). File uses shift-start date.
+  function currentShift(ts) {
+    const p = chicagoParts(ts);
+    const isDay = p.hour >= 6 && p.hour < 18;
+    let y = p.year;
+    let m = p.month;
+    let d = p.day;
+    if (!isDay && p.hour < 6) {
+      const prev = ymdAddDays(y, m, d, -1);
+      y = prev.year;
+      m = prev.month;
+      d = prev.day;
+    }
+    const date = y + '-' + pad2(m) + '-' + pad2(d);
+    const name = isDay ? 'Day' : 'Night';
+    return {
+      name: name,
+      date: date,
+      id: name + '_' + date,
+      fileName: name + '_' + date + '.csv',
+      label: name + ' ' + date + (isDay ? ' (6:00am–5:59pm)' : ' (6:00pm–5:59am)'),
+    };
+  }
+
+  function loadShiftStore() {
+    const raw = GM_getValue(SHIFT_LOG_KEY, null);
+    return raw && typeof raw === 'object' ? raw : {};
+  }
+
+  function saveShiftStore(store) {
+    GM_setValue(SHIFT_LOG_KEY, store || {});
+  }
+
+  function loadShiftSync() {
+    const raw = GM_getValue(SHIFT_SYNC_KEY, null);
+    return raw && typeof raw === 'object' ? raw : { ok: false, at: 0, error: '', fileName: '', shiftId: '' };
+  }
+
+  function saveShiftSync(info) {
+    GM_setValue(SHIFT_SYNC_KEY, info || {});
+  }
+
+  function ensureShiftBucket(store, shift) {
+    if (!store[shift.id]) {
+      store[shift.id] = {
+        meta: {
+          id: shift.id,
+          name: shift.name,
+          date: shift.date,
+          label: shift.label,
+          fileName: shift.fileName,
+        },
+        episodes: {},
+      };
+    } else {
+      store[shift.id].meta = store[shift.id].meta || {};
+      store[shift.id].meta.label = shift.label;
+      store[shift.id].meta.fileName = shift.fileName;
+      if (!store[shift.id].episodes) store[shift.id].episodes = {};
+    }
+    return store[shift.id];
+  }
+
+  function pruneShiftStore(store) {
+    const keys = Object.keys(store || {});
+    if (keys.length <= 14) return store;
+    keys.sort();
+    while (keys.length > 14) {
+      delete store[keys.shift()];
+    }
+    return store;
+  }
+
+  function trackShiftActivity(enriched) {
+    const shift = currentShift();
+    const store = pruneShiftStore(loadShiftStore());
+    const bucket = ensureShiftBucket(store, shift);
+    const active = Object.create(null);
+    const ts = now();
+    for (let i = 0; i < enriched.length; i++) {
+      const r = enriched[i];
+      const id = r.id || r.station + '|' + r.type;
+      active[id] = true;
+      const prev = bucket.episodes[id] || {};
+      bucket.episodes[id] = {
+        id: id,
+        station: r.station || prev.station || '',
+        key: r.key || prev.key || '',
+        type: r.type || prev.type || '',
+        login: r.login || prev.login || '',
+        name: cleanPersonName(r.name) || prev.name || '',
+        label: r.label || prev.label || '',
+        raisedAt: Math.min(prev.raisedAt || r.raisedAt || ts, r.raisedAt || ts),
+        clearedAt: null,
+        lastSeen: ts,
+        status: 'open',
+        openMs: 0,
+      };
+    }
+    const ids = Object.keys(bucket.episodes);
+    for (let i = 0; i < ids.length; i++) {
+      const ep = bucket.episodes[ids[i]];
+      if (!ep || ep.status !== 'open') continue;
+      if (active[ids[i]]) continue;
+      if (ts - (ep.lastSeen || 0) < 15000) continue;
+      ep.clearedAt = ts;
+      ep.status = 'closed';
+      ep.openMs = Math.max(0, ep.clearedAt - (ep.raisedAt || ep.clearedAt));
+    }
+    saveShiftStore(store);
+    return shift;
+  }
+
+  function csvEscape(v) {
+    const s = String(v == null ? '' : v);
+    if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  function shiftCsv(bucket) {
+    const header = [
+      'shift',
+      'status',
+      'raised_at',
+      'cleared_at',
+      'duration_min',
+      'station',
+      'station_key',
+      'line_side',
+      'type',
+      'login',
+      'name',
+    ];
+    const lines = [header.join(',')];
+    const eps = bucket.episodes || {};
+    const ids = Object.keys(eps).sort(function (a, b) {
+      return (eps[a].raisedAt || 0) - (eps[b].raisedAt || 0);
+    });
+    for (let i = 0; i < ids.length; i++) {
+      const ep = eps[ids[i]];
+      const openMs =
+        ep.status === 'closed'
+          ? ep.openMs || Math.max(0, (ep.clearedAt || 0) - (ep.raisedAt || 0))
+          : Math.max(0, now() - (ep.raisedAt || now()));
+      lines.push(
+        [
+          csvEscape((bucket.meta && bucket.meta.label) || ''),
+          csvEscape(ep.status || ''),
+          csvEscape(fmtWhen(ep.raisedAt)),
+          csvEscape(ep.clearedAt ? fmtWhen(ep.clearedAt) : ''),
+          csvEscape((openMs / 60000).toFixed(1)),
+          csvEscape(ep.station || ''),
+          csvEscape(ep.key || ''),
+          csvEscape(ep.label || ''),
+          csvEscape(ep.type || ''),
+          csvEscape(ep.login || ''),
+          csvEscape(ep.name || ''),
+        ].join(',')
+      );
+    }
+    return '\uFEFF' + lines.join('\r\n') + '\r\n';
+  }
+
+  function quoteSpPath(path) {
+    return String(path || '').replace(/'/g, "''");
+  }
+
+  function gmReq(url, opts) {
+    opts = opts || {};
+    return new Promise(function (resolve, reject) {
+      GM_xmlhttpRequest({
+        method: opts.method || 'GET',
+        url: url,
+        headers: opts.headers || {},
+        data: opts.body,
+        anonymous: false,
+        onload: function (res) {
+          resolve(res);
+        },
+        onerror: function () {
+          reject(new Error('Network error talking to SharePoint.'));
+        },
+        ontimeout: function () {
+          reject(new Error('SharePoint timed out.'));
+        },
+      });
+    });
+  }
+
+  function spJson(url, opts) {
+    opts = opts || {};
+    const headers = Object.assign({ Accept: 'application/json;odata=nometadata' }, opts.headers || {});
+    return gmReq(url, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body,
+    }).then(function (res) {
+      let json = null;
+      try {
+        json = res.responseText ? JSON.parse(res.responseText) : null;
+      } catch (e) {
+        json = null;
+      }
+      if (res.status < 200 || res.status >= 300) {
+        const msg =
+          (json && json.error && (json.error.message || (json.error.message && json.error.message.value))) ||
+          (json && json['odata.error'] && json['odata.error'].message && json['odata.error'].message.value) ||
+          res.statusText ||
+          String(res.status);
+        throw new Error(res.status + ' ' + (typeof msg === 'string' ? msg : JSON.stringify(msg)));
+      }
+      return json;
+    });
+  }
+
+  function spGetDigest() {
+    if (spDigest && Date.now() < spDigestExp) return Promise.resolve(spDigest);
+    return spJson(SP_SITE + '/_api/contextinfo', { method: 'POST' }).then(function (json) {
+      spDigest =
+        (json && json.FormDigestValue) ||
+        (json && json.GetContextWebInformation && json.GetContextWebInformation.FormDigestValue) ||
+        '';
+      spDigestExp = Date.now() + 18 * 60 * 1000;
+      if (!spDigest) throw new Error('No SharePoint form digest');
+      return spDigest;
+    });
+  }
+
+  function spEnsureFolder() {
+    return gmReq(SP_SITE + '/_api/web/GetFolderByServerRelativeUrl(@p)?@p=\'' + quoteSpPath(SP_FOLDER) + '\'', {
+      headers: { Accept: 'application/json;odata=nometadata' },
+    }).then(function (res) {
+      if (res.status >= 200 && res.status < 300) return;
+      return spGetDigest().then(function (d) {
+        return gmReq(SP_SITE + '/_api/web/folders', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json;odata=nometadata',
+            'Content-Type': 'application/json;odata=nometadata',
+            'X-RequestDigest': d,
+          },
+          body: JSON.stringify({ ServerRelativeUrl: SP_FOLDER }),
+        }).then(function (created) {
+          if (created.status === 409) return;
+          if (created.status < 200 || created.status >= 300) {
+            throw new Error(created.status + ' create folder ' + (created.responseText || '').slice(0, 160));
+          }
+        });
+      });
+    });
+  }
+
+  function spWriteShiftCsv(fileName, csvText) {
+    return spEnsureFolder()
+      .then(function () {
+        return spGetDigest();
+      })
+      .then(function (d) {
+        const url =
+          SP_SITE +
+          '/_api/web/GetFolderByServerRelativeUrl(@p)/Files/add(url=\'' +
+          String(fileName).replace(/'/g, '') +
+          '\',overwrite=true)?@p=\'' +
+          quoteSpPath(SP_FOLDER) +
+          '\'';
+        return gmReq(url, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json;odata=nometadata',
+            'Content-Type': 'text/csv; charset=utf-8',
+            'X-RequestDigest': d,
+          },
+          body: csvText,
+        });
+      })
+      .then(function (res) {
+        if (res.status < 200 || res.status >= 300) {
+          throw new Error(res.status + ' ' + String(res.responseText || res.statusText || '').slice(0, 180));
+        }
+        return true;
+      });
+  }
+
+  function syncShiftToSharePoint(force) {
+    if (!isAVA) return Promise.resolve(null);
+    if (shiftSyncInFlight) return Promise.resolve(null);
+    if (!force && lastShiftSyncAt && now() - lastShiftSyncAt < SHIFT_SYNC_MS) return Promise.resolve(null);
+    const shift = currentShift();
+    const store = loadShiftStore();
+    const bucket = ensureShiftBucket(store, shift);
+    const count = Object.keys(bucket.episodes || {}).length;
+    if (!count && !force) return Promise.resolve(null);
+    shiftSyncInFlight = true;
+    const csv = shiftCsv(bucket);
+    return spWriteShiftCsv(shift.fileName, csv)
+      .then(function () {
+        lastShiftSyncAt = now();
+        const info = {
+          ok: true,
+          at: lastShiftSyncAt,
+          error: '',
+          fileName: shift.fileName,
+          shiftId: shift.id,
+          count: count,
+        };
+        saveShiftSync(info);
+        shiftSyncInFlight = false;
+        return info;
+      })
+      .catch(function (err) {
+        lastShiftSyncAt = now();
+        const info = {
+          ok: false,
+          at: lastShiftSyncAt,
+          error: String((err && err.message) || err || 'SharePoint save failed').slice(0, 220),
+          fileName: shift.fileName,
+          shiftId: shift.id,
+          count: count,
+        };
+        saveShiftSync(info);
+        shiftSyncInFlight = false;
+        return info;
+      });
+  }
+
+  function shiftSyncLabel() {
+    const sync = loadShiftSync();
+    const shift = currentShift();
+    if (!sync.at) return shift.name + ' · SP…';
+    if (sync.ok) return shift.name + ' · SP ✓';
+    return shift.name + ' · SP !';
   }
 
   function scrubRosterMaps(byCode, byLogin) {
@@ -1172,6 +1560,7 @@
       const place = lineSide(r.station);
       const openMs = now() - r.raisedAt;
       return {
+        id: r.id || r.station + '|' + r.type,
         station: r.station,
         type: r.type,
         process: r.process || '',
@@ -1548,7 +1937,10 @@
         };
       }),
       sampleRoster: sampleRoster,
-      tip: 'If namedLogins is 0: reinstall THIS script on Control Tower Assignments too, click Reload names, leave Productivity Panel running.',
+      shift: currentShift(),
+      shiftSync: loadShiftSync(),
+      shiftFolder: SP_FOLDER_URL,
+      tip: 'Each Day/Night shift writes one CSV into SharePoint AVA Record. Click Save shift if SP shows !. First save may need SharePoint signed in once.',
     };
   }
 
@@ -1562,6 +1954,8 @@
     const roster = loadRoster();
     const stale = !roster.ts || now() - roster.ts > 15 * 60e3;
     const enriched = enrichRows(rows, roster);
+    const shift = trackShiftActivity(enriched);
+    syncShiftToSharePoint(false);
     lastDebug = buildDebug(rows, roster);
 
     const matched = enriched.filter(function (r) {
@@ -1575,6 +1969,8 @@
           return a.openMs > b.openMs ? a : b;
         })
       : null;
+    const sync = loadShiftSync();
+    const syncColor = !sync.at ? '#9ab' : sync.ok ? '#8f8' : '#f66';
 
     let body =
       '<div style="display:flex;gap:6px;align-items:center;flex:0 0 auto;min-height:0;flex-wrap:nowrap">' +
@@ -1589,6 +1985,16 @@
       ' matched · ' +
       named +
       ' named</span>' +
+      '<a href="' +
+      SP_FOLDER_URL +
+      '" target="_blank" title="' +
+      escHtml(shift.label + ' → ' + shift.fileName) +
+      (sync.error ? ' · ' + sync.error : '') +
+      '" style="color:' +
+      syncColor +
+      ';font-size:10px;text-decoration:none;white-space:nowrap">' +
+      escHtml(shiftSyncLabel()) +
+      '</a>' +
       (oldest
         ? '<span style="color:#f90;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">oldest ' +
           fmtOpen(oldest.openMs).replace(/ (\d+)s/, '') +
@@ -1597,6 +2003,7 @@
           '</span>'
         : '') +
       '<button type="button" id="mem3-andon-copy" style="margin-left:auto;cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Debug</button>' +
+      '<button type="button" id="mem3-andon-save-shift" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Save shift</button>' +
       '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Copy install link</button>' +
       '</div>';
 
@@ -1665,12 +2072,28 @@
         });
       };
     }
+    const saveShift = host.querySelector('#mem3-andon-save-shift');
+    if (saveShift) {
+      saveShift.onclick = function () {
+        saveShift.textContent = 'Saving…';
+        syncShiftToSharePoint(true).then(function (info) {
+          saveShift.textContent = info && info.ok ? 'Saved' : 'Fail';
+          setTimeout(function () {
+            saveShift.textContent = 'Save shift';
+            render();
+          }, 1200);
+        });
+      };
+    }
 
     GM_setValue('avaHeartbeat', now());
   }
 
   startSilentUpdates();
   setInterval(render, 2000);
+  setInterval(function () {
+    syncShiftToSharePoint(false);
+  }, SHIFT_SYNC_MS);
   GM_addValueChangeListener('roster', function () {
     render();
   });
