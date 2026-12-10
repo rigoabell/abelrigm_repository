@@ -1353,7 +1353,7 @@
         };
       }),
       sampleRoster: sampleRoster,
-      tip: 'rosterStations:0 means CT never wrote a map. Open Assignments and confirm the Andon roster pill.',
+      tip: 'Names are Last, First only (no UPH/IDLE). Keep CT Assignments open so the roster API can fill names.',
     };
   }
 
