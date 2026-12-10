@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.2.0
+// @version      3.3.0
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  AVA Observer andon board in the empty layout column, with who/what/when from Control Tower. Keep CT Assignments open. Copy debug included. Checks main for updates like the Productivity Panel.
+// @description  AVA Observer Line Odd/Even andon dashboard with associate name + login from Control Tower. Keep CT Assignments open. Copy debug + update checks included.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -35,8 +35,10 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.2.0';
+  const VERSION = '3.3.0';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
+  const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
+  const CRET_LINES = [1, 2, 3, 4];
   const SCRIPT_UPDATE_URL =
     'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js';
   const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
@@ -71,6 +73,55 @@
     if (m) return strip0(m[1]) + '-' + strip0(m[2]);
     const codes = stationCodes(s);
     return codes.length === 1 ? codes[0] : '';
+  }
+
+  /** CRET ws-A-CRET-L-SS → line L, Odd/Even from station number. */
+  function lineSide(station) {
+    const s = String(station || '').toUpperCase().trim();
+    let m = s.match(/^WS-[A-Z0-9]+-([A-Z]+)-(\d+)-(\d+)$/);
+    let area = '';
+    let line = 0;
+    let slot = 0;
+    if (m) {
+      area = m[1];
+      line = parseInt(strip0(m[2]), 10) || 0;
+      slot = parseInt(strip0(m[3]), 10) || 0;
+    } else {
+      const key = avaKey(station);
+      const parts = key.split('-');
+      if (parts.length === 2) {
+        line = parseInt(parts[0], 10) || 0;
+        slot = parseInt(parts[1], 10) || 0;
+      }
+    }
+    if (!line || !slot) {
+      return { area: area || 'Other', line: 0, slot: 0, side: '', label: 'Other' };
+    }
+    const side = slot % 2 === 1 ? 'Odd' : 'Even';
+    const cret = !area || /^CRETS?$/i.test(area);
+    return {
+      area: area || 'CRET',
+      line: line,
+      slot: slot,
+      side: side,
+      cret: cret,
+      label: (cret ? 'L' + line : area + ' L' + line) + ' ' + side,
+    };
+  }
+
+  function escHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function tierColor(openMs) {
+    if (openMs >= 15 * 6e4) return { bg: '#7a1010', border: '#ff4444', label: '15m+' };
+    if (openMs >= 10 * 6e4) return { bg: '#8a4a0a', border: '#ff9900', label: '10m+' };
+    if (openMs >= 5 * 6e4) return { bg: '#6b5a10', border: '#e6c200', label: '5m+' };
+    return { bg: '#1f4e79', border: '#4a9eda', label: '<5m' };
   }
 
   function isBlankLogin(login) {
@@ -115,41 +166,81 @@
     return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
   }
 
+  function cleanPersonName(n) {
+    return String(n || '')
+      .replace(/\s*Status\b.*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function loadRoster() {
     const raw = GM_getValue('roster', null);
-    if (!raw || typeof raw !== 'object') return { ts: 0, byCode: {}, stations: 0 };
-    if (raw.byCode) return raw;
+    if (!raw || typeof raw !== 'object') return { ts: 0, byCode: {}, byLogin: {}, stations: 0 };
+    if (raw.byCode) {
+      return {
+        ts: raw.ts || 0,
+        byCode: raw.byCode || {},
+        byLogin: raw.byLogin || {},
+        stations: raw.stations || Object.keys(raw.byCode || {}).length,
+      };
+    }
     // Migrate Matcher shape
     const byCode = Object.create(null);
+    const byLogin = Object.create(null);
     const data = raw.data || {};
     const keys = Object.keys(data);
     for (let i = 0; i < keys.length; i++) {
       const rec = data[keys[i]];
       if (!rec || isBlankLogin(rec.login)) continue;
+      const login = String(rec.login).trim();
+      const name = cleanPersonName(rec.name);
+      if (name) byLogin[login.toLowerCase()] = name;
       const codes = stationCodes(rec.station || '');
       for (let c = 0; c < codes.length; c++) {
         byCode[codes[c]] = {
-          login: String(rec.login).trim(),
-          name: String(rec.name || '').replace(/\s*Status\b.*$/i, '').trim(),
+          login: login,
+          name: name,
           station: String(rec.station || ''),
         };
       }
     }
-    return { ts: raw.ts || 0, byCode: byCode, stations: Object.keys(byCode).length };
+    return { ts: raw.ts || 0, byCode: byCode, byLogin: byLogin, stations: Object.keys(byCode).length };
   }
 
-  function saveRoster(byCode) {
+  function saveRoster(byCode, byLogin) {
+    const names = byLogin || Object.create(null);
+    const codes = Object.keys(byCode);
+    for (let i = 0; i < codes.length; i++) {
+      const p = byCode[codes[i]];
+      if (!p || !p.login) continue;
+      const key = String(p.login).toLowerCase();
+      if (p.name) names[key] = cleanPersonName(p.name);
+      else if (names[key] && !p.name) p.name = names[key];
+    }
     GM_setValue('roster', {
       ts: now(),
       byCode: byCode,
-      stations: Object.keys(byCode).length,
+      byLogin: names,
+      stations: codes.length,
     });
   }
 
   function lookup(station, roster) {
     const R = roster || loadRoster();
     const key = avaKey(station);
-    if (key && R.byCode && R.byCode[key]) return Object.assign({ key: key }, R.byCode[key]);
+    if (key && R.byCode && R.byCode[key]) {
+      const hit = R.byCode[key];
+      const name =
+        cleanPersonName(hit.name) ||
+        (hit.login && R.byLogin && R.byLogin[String(hit.login).toLowerCase()]) ||
+        '';
+      return {
+        key: key,
+        login: hit.login || '',
+        name: name,
+        station: hit.station || '',
+      };
+    }
     return { key: key || '', login: '', name: '', station: '' };
   }
 
@@ -341,13 +432,24 @@
       path: location.pathname,
     };
 
+    const byLoginNames = Object.create(null);
+
+    function rememberName(login, name) {
+      const n = cleanPersonName(name);
+      if (isBlankLogin(login) || !n) return;
+      byLoginNames[String(login).toLowerCase()] = n;
+    }
+
     function addCodes(byCode, login, name, stationText) {
       if (isBlankLogin(login)) return 0;
       const codes = stationCodes(stationText);
       if (!codes.length) return 0;
+      rememberName(login, name);
+      const resolved =
+        cleanPersonName(name) || byLoginNames[String(login).toLowerCase()] || '';
       const person = {
         login: String(login).trim(),
-        name: String(name || '').replace(/\s*Status\b.*$/i, '').trim(),
+        name: resolved,
         station: String(stationText || '').slice(0, 200),
       };
       for (let i = 0; i < codes.length; i++) byCode[codes[i]] = person;
@@ -364,6 +466,24 @@
         station = cleanStationText(station);
       }
       return station;
+    }
+
+    function nameFromRow(anchor, login) {
+      const tr = anchor && anchor.closest ? anchor.closest('tr') : null;
+      if (!tr) return '';
+      const img = tr.querySelector('img[alt]');
+      if (img) {
+        const alt = cleanPersonName(img.getAttribute('alt') || '');
+        if (alt && !looksLikeLogin(alt) && alt.length >= 3 && alt.length < 80) return alt;
+      }
+      const titled = cleanPersonName(anchor.getAttribute('title') || anchor.getAttribute('aria-label') || '');
+      if (titled && titled.toLowerCase() !== String(login).toLowerCase() && !looksLikeLogin(titled)) {
+        return titled;
+      }
+      const text = (tr.innerText || '').replace(/\s+/g, ' ').trim();
+      const comma = text.match(/\b([A-Za-z][A-Za-z'`. -]{1,40},\s*[A-Za-z][A-Za-z'`. -]{1,40})\b/);
+      if (comma && PERSON_NAME_RE.test(comma[1])) return cleanPersonName(comma[1]);
+      return '';
     }
 
     function boardAnchors() {
@@ -400,16 +520,20 @@
       const anchors = boardAnchors();
       const sampleRows = [];
       let withStation = 0;
+      let withName = 0;
 
       for (let i = 0; i < anchors.length; i++) {
         const anchor = anchors[i];
         const login = (anchor.textContent || '').replace(/\s+/g, ' ').trim();
         const station = stationFromRow(anchor, login);
-        const added = addCodes(byCode, login, '', station);
+        const name = nameFromRow(anchor, login);
+        const added = addCodes(byCode, login, name, station);
         if (added) withStation++;
+        if (name || byLoginNames[login.toLowerCase()]) withName++;
         if (sampleRows.length < 12) {
           sampleRows.push({
             login: login,
+            name: name || byLoginNames[login.toLowerCase()] || '',
             station: station.slice(0, 120),
             codes: stationCodes(station),
             hasTr: !!(anchor.closest && anchor.closest('tr')),
@@ -420,7 +544,9 @@
       lastScrape = {
         anchors: anchors.length,
         withStation: withStation,
+        withName: withName,
         codes: Object.keys(byCode).length,
+        namedLogins: Object.keys(byLoginNames).length,
         sampleRows: sampleRows,
         path: location.pathname,
         tables: document.querySelectorAll('table').length,
@@ -428,9 +554,9 @@
       return byCode;
     }
 
-    // Also harvest assignment JSON if the page loads it
+    // Also harvest assignment / roster JSON if the page loads it
     function walkHarvest(node, byCode, depth) {
-      if (!node || typeof node !== 'object' || depth > 10) return;
+      if (!node || typeof node !== 'object' || depth > 12) return;
       if (Array.isArray(node)) {
         for (let i = 0; i < node.length; i++) walkHarvest(node[i], byCode, depth + 1);
         return;
@@ -449,11 +575,13 @@
         if (v == null) continue;
         const s = String(v).trim();
         if (!s || s.length > 200) continue;
-        if (/^(login|alias|userlogin|employeelogin|user)$/i.test(k) && looksLikeLogin(s)) login = s;
-        else if (/^(name|fullname|employeename|associatename|displayname)$/i.test(k)) name = s;
-        else if (/station|location|workstation/i.test(k) && stationCodes(s).length) station = s;
+        if (/^(login|alias|userlogin|employeelogin|user|username)$/i.test(k) && looksLikeLogin(s)) login = s;
+        else if (/^(name|fullname|employeename|associatename|displayname)$/i.test(k)) {
+          if (PERSON_NAME_RE.test(s) || (/[A-Za-z]/.test(s) && s.length < 80 && !looksLikeLogin(s))) name = s;
+        } else if (/station|location|workstation/i.test(k) && stationCodes(s).length) station = s;
         else if (/Station\s+\d+\s*[-–]\s*\d+/i.test(s) || /^\d+\s*[-–]\s*\d+$/.test(s)) station = station || s;
       }
+      if (login && name) rememberName(login, name);
       if (login && station) addCodes(byCode, login, name, station);
     }
 
@@ -464,7 +592,7 @@
           const j = JSON.parse(body);
           const byCode = scrapeRoster();
           walkHarvest(j, byCode, 0);
-          if (Object.keys(byCode).length) saveRoster(byCode);
+          if (Object.keys(byCode).length) saveRoster(byCode, byLoginNames);
         } catch (e) { /* ignore */ }
       };
       try {
@@ -513,10 +641,11 @@
     function tick() {
       if (!document.body) return;
       const byCode = scrapeRoster();
-      if (Object.keys(byCode).length) saveRoster(byCode);
+      if (Object.keys(byCode).length) saveRoster(byCode, byLoginNames);
 
       const R = loadRoster();
       const n = Object.keys(byCode).length || Object.keys(R.byCode || {}).length;
+      const named = Object.keys(byLoginNames).length || Object.keys(R.byLogin || {}).length;
       const onAssignments = /assignments/i.test(location.pathname);
 
       let pill = document.getElementById('mem3-andon-ct-pill');
@@ -534,13 +663,15 @@
         '<br>' +
         (onAssignments ? '' : '<span style="color:#f90">Open /MEM3/assignments</span><br>') +
         n +
-        ' station codes → AVA' +
+        ' stations · ' +
+        named +
+        ' names → AVA' +
         '<br><span style="color:#9ab">anchors ' +
         lastScrape.anchors +
-        ' · with station ' +
+        ' · station ' +
         lastScrape.withStation +
-        ' · tables ' +
-        lastScrape.tables +
+        ' · named ' +
+        (lastScrape.withName || 0) +
         '</span>' +
         '<br><button type="button" id="mem3-andon-ct-debug" style="margin-top:4px;cursor:pointer">Copy debug</button> ' +
         '<button type="button" id="mem3-andon-ct-share" style="margin-top:4px;cursor:pointer">Copy install link</button>';
@@ -551,7 +682,8 @@
           const sample = Object.keys(cur.byCode || {})
             .slice(0, 30)
             .map(function (k) {
-              return k + ' → ' + cur.byCode[k].login + ' | ' + (cur.byCode[k].station || '');
+              const p = cur.byCode[k];
+              return k + ' → ' + (p.name ? p.name + ' / ' : '') + p.login + ' | ' + (p.station || '');
             });
           const payload = {
             script: SCRIPT_LABEL,
@@ -561,6 +693,7 @@
             onAssignments: onAssignments,
             scrape: lastScrape,
             rosterStations: Object.keys(cur.byCode || {}).length,
+            namedLogins: Object.keys(cur.byLogin || {}).length,
             rosterTs: cur.ts ? fmtWhen(cur.ts) : null,
             installUrl: SCRIPT_UPDATE_URL,
             sample: sample,
@@ -718,56 +851,251 @@
 
     mountCol = col;
     col.innerHTML = '';
-    col.style.minHeight = '120px';
+    col.style.minHeight = '220px';
     col.style.overflow = 'auto';
-    col.style.maxHeight = '70vh';
+    col.style.maxHeight = '85vh';
 
     root = document.createElement('div');
     root.id = 'mem3-andon-dash';
     root.style.cssText =
-      'background:#1b2330;color:#eee;font:12px/1.35 Arial,sans-serif;border:1px solid #ff9900;' +
-      'border-radius:6px;padding:8px;box-sizing:border-box;width:100%';
+      'background:#121820;color:#eee;font:12px/1.35 Arial,sans-serif;border:1px solid #ff9900;' +
+      'border-radius:8px;padding:10px;box-sizing:border-box;width:100%';
     col.appendChild(root);
     return root;
   }
 
+  function enrichRows(rows, roster) {
+    return rows.map(function (r) {
+      const aa = lookup(r.station, roster);
+      const place = lineSide(r.station);
+      const openMs = now() - r.raisedAt;
+      return {
+        station: r.station,
+        type: r.type,
+        process: r.process || '',
+        raisedAt: r.raisedAt,
+        openMs: openMs,
+        login: aa.login || '',
+        name: aa.name || '',
+        key: aa.key,
+        matched: !!aa.login,
+        line: place.line,
+        side: place.side,
+        label: place.label,
+        cret: place.cret,
+        tier: tierColor(openMs),
+      };
+    });
+  }
+
+  function andonCard(r) {
+    const whoName = r.name ? escHtml(r.name) : '';
+    const whoLogin = r.login ? escHtml(r.login) : 'UNASSIGNED';
+    return (
+      '<div style="background:' +
+      r.tier.bg +
+      ';border-left:4px solid ' +
+      r.tier.border +
+      ';border-radius:6px;padding:8px 9px;margin:0 0 8px 0">' +
+      '<div style="font-size:13px;font-weight:800;line-height:1.25">' +
+      (whoName || '<span style="color:#ffcc80">' + whoLogin + '</span>') +
+      '</div>' +
+      (whoName
+        ? '<div style="color:#d7e6f5;font-size:11px;margin-top:1px">' + whoLogin + '</div>'
+        : r.login
+          ? ''
+          : '<div style="color:#ffcc80;font-size:10px">key ' + escHtml(r.key || '?') + '</div>') +
+      '<div style="margin-top:6px;font-weight:700">' +
+      escHtml(r.type) +
+      '</div>' +
+      '<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px;color:#dce7f2;font-size:11px">' +
+      '<span>' +
+      escHtml(r.station) +
+      '</span><span style="white-space:nowrap;font-weight:800">' +
+      fmtOpen(r.openMs) +
+      '</span></div>' +
+      '<div style="color:#9ab;font-size:10px;margin-top:2px">' +
+      fmtWhen(r.raisedAt) +
+      ' · ' +
+      r.tier.label +
+      '</div></div>'
+    );
+  }
+
+  function sideColumn(title, list) {
+    const oldest = list.length
+      ? list.reduce(function (a, b) {
+          return a.openMs > b.openMs ? a : b;
+        })
+      : null;
+    return (
+      '<div style="flex:1;min-width:140px">' +
+      '<div style="display:flex;align-items:baseline;gap:6px;margin:0 0 6px 0">' +
+      '<div style="font-weight:800;letter-spacing:0.04em;color:#ff9900">' +
+      escHtml(title) +
+      '</div>' +
+      '<div style="color:#9ab;font-size:11px">' +
+      list.length +
+      (oldest ? ' · oldest ' + fmtOpen(oldest.openMs) : '') +
+      '</div></div>' +
+      (list.length
+        ? list
+            .slice()
+            .sort(function (a, b) {
+              return b.openMs - a.openMs;
+            })
+            .map(andonCard)
+            .join('')
+        : '<div style="color:#567;padding:10px 0;border:1px dashed #345;border-radius:6px;text-align:center">Clear</div>') +
+      '</div>'
+    );
+  }
+
+  function lineBoard(enriched) {
+    let html = '';
+    const other = [];
+    for (let i = 0; i < enriched.length; i++) {
+      const r = enriched[i];
+      if (!r.cret || CRET_LINES.indexOf(r.line) === -1) other.push(r);
+    }
+
+    // KPI chips per line
+    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px 0">';
+    for (let li = 0; li < CRET_LINES.length; li++) {
+      const line = CRET_LINES[li];
+      const onLine = enriched.filter(function (r) {
+        return r.cret && r.line === line;
+      });
+      const oddN = onLine.filter(function (r) {
+        return r.side === 'Odd';
+      }).length;
+      const evenN = onLine.filter(function (r) {
+        return r.side === 'Even';
+      }).length;
+      const hot = onLine.filter(function (r) {
+        return r.openMs >= 10 * 6e4;
+      }).length;
+      html +=
+        '<div style="background:#1b2330;border:1px solid ' +
+        (hot ? '#ff4444' : '#345') +
+        ';border-radius:8px;padding:8px 10px;min-width:88px">' +
+        '<div style="font-weight:800;color:#ff9900">Line ' +
+        line +
+        '</div>' +
+        '<div style="font-size:18px;font-weight:800;margin:2px 0">' +
+        onLine.length +
+        '</div>' +
+        '<div style="color:#9ab;font-size:11px">O ' +
+        oddN +
+        ' · E ' +
+        evenN +
+        (hot ? ' · <span style="color:#f66">' + hot + ' hot</span>' : '') +
+        '</div></div>';
+    }
+    html += '</div>';
+
+    for (let li = 0; li < CRET_LINES.length; li++) {
+      const line = CRET_LINES[li];
+      const onLine = enriched.filter(function (r) {
+        return r.cret && r.line === line;
+      });
+      const odd = onLine.filter(function (r) {
+        return r.side === 'Odd';
+      });
+      const even = onLine.filter(function (r) {
+        return r.side === 'Even';
+      });
+      html +=
+        '<div style="background:#1b2330;border:1px solid #2c3a4f;border-radius:8px;padding:10px;margin:0 0 10px 0">' +
+        '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
+        '<div style="font-size:14px;font-weight:800">Line ' +
+        line +
+        '</div>' +
+        '<div style="color:#9ab">' +
+        onLine.length +
+        ' active</div>' +
+        '<div style="margin-left:auto;color:#678;font-size:11px">Odd stations = Odd · Even stations = Even</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:12px;align-items:flex-start">' +
+        sideColumn('Odd', odd) +
+        sideColumn('Even', even) +
+        '</div></div>';
+    }
+
+    if (other.length) {
+      html +=
+        '<div style="background:#1b2330;border:1px solid #2c3a4f;border-radius:8px;padding:10px">' +
+        '<div style="font-weight:800;margin-bottom:8px">Other / non-CRET</div>' +
+        other
+          .slice()
+          .sort(function (a, b) {
+            return b.openMs - a.openMs;
+          })
+          .map(andonCard)
+          .join('') +
+        '</div>';
+    }
+    return html;
+  }
+
   function buildDebug(rows, roster) {
+    const enriched = enrichRows(rows, roster);
     const sampleRoster = Object.keys(roster.byCode || {})
       .slice(0, 30)
       .map(function (k) {
-        return { code: k, login: roster.byCode[k].login, station: roster.byCode[k].station };
+        return {
+          code: k,
+          login: roster.byCode[k].login,
+          name: roster.byCode[k].name || (roster.byLogin && roster.byLogin[String(roster.byCode[k].login).toLowerCase()]) || '',
+          station: roster.byCode[k].station,
+        };
       });
-    const sampleRows = rows.slice(0, 20).map(function (r) {
-      const aa = lookup(r.station, roster);
-      return {
-        station: r.station,
-        key: aa.key,
-        type: r.type,
-        login: aa.login || null,
-        raisedAt: fmtWhen(r.raisedAt),
-        matched: !!aa.login,
-      };
-    });
     return {
-      script: 'MEM3 AVA Andon Dashboard',
+      script: SCRIPT_LABEL,
       version: VERSION,
       side: 'ava',
       url: location.href,
       path: location.pathname,
       mountFound: !!mountCol,
-      mountSelector: mountCol
-        ? '#root > div > div:nth-of-type(2) > div > div > div:nth-of-type(3) > div.col'
-        : null,
       andonCount: rows.length,
       rosterStations: Object.keys(roster.byCode || {}).length,
+      namedLogins: Object.keys(roster.byLogin || {}).length,
       rosterTs: roster.ts ? fmtWhen(roster.ts) : null,
-      rosterAgeSec: roster.ts ? Math.round((now() - roster.ts) / 1000) : null,
-      matchedCount: sampleRows.filter(function (r) {
+      matchedCount: enriched.filter(function (r) {
         return r.matched;
       }).length,
-      sampleAndons: sampleRows,
+      namedCount: enriched.filter(function (r) {
+        return !!r.name;
+      }).length,
+      byLine: CRET_LINES.map(function (line) {
+        const onLine = enriched.filter(function (r) {
+          return r.cret && r.line === line;
+        });
+        return {
+          line: line,
+          total: onLine.length,
+          odd: onLine.filter(function (r) {
+            return r.side === 'Odd';
+          }).length,
+          even: onLine.filter(function (r) {
+            return r.side === 'Even';
+          }).length,
+        };
+      }),
+      sampleAndons: enriched.slice(0, 20).map(function (r) {
+        return {
+          station: r.station,
+          key: r.key,
+          line: r.label,
+          type: r.type,
+          login: r.login || null,
+          name: r.name || null,
+          raisedAt: fmtWhen(r.raisedAt),
+          matched: r.matched,
+        };
+      }),
       sampleRoster: sampleRoster,
-      tip: 'rosterStations:0 means CT never wrote a map. Open Assignments, confirm the Andon roster pill, Copy debug on CT if still 0.',
+      tip: 'rosterStations:0 means CT never wrote a map. Open Assignments and confirm the Andon roster pill.',
     };
   }
 
@@ -780,15 +1108,24 @@
     });
     const roster = loadRoster();
     const stale = !roster.ts || now() - roster.ts > 15 * 60e3;
+    const enriched = enrichRows(rows, roster);
     lastDebug = buildDebug(rows, roster);
 
-    const matched = rows.filter(function (r) {
-      return !!lookup(r.station, roster).login;
+    const matched = enriched.filter(function (r) {
+      return r.matched;
     }).length;
+    const named = enriched.filter(function (r) {
+      return !!r.name;
+    }).length;
+    const oldest = enriched.length
+      ? enriched.reduce(function (a, b) {
+          return a.openMs > b.openMs ? a : b;
+        })
+      : null;
 
     let body =
-      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">' +
-      '<b style="color:#ff9900">Andons</b>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">' +
+      '<b style="color:#ff9900;font-size:14px">Andon · Line Odd/Even</b>' +
       '<span style="color:#9ab">v' +
       VERSION +
       '</span>' +
@@ -796,98 +1133,60 @@
       rows.length +
       ' active · ' +
       matched +
-      ' matched</span>' +
-      '<span style="color:#9ab">CT codes: ' +
-      Object.keys(roster.byCode || {}).length +
-      '</span>' +
+      ' matched · ' +
+      named +
+      ' named</span>' +
+      (oldest
+        ? '<span style="color:#f90">oldest ' + fmtOpen(oldest.openMs) + ' · ' + escHtml(oldest.label) + '</span>'
+        : '') +
       '<button type="button" id="mem3-andon-copy" style="margin-left:auto;cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:4px;padding:3px 8px">Copy debug</button>' +
       '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:4px;padding:3px 8px">Copy install link</button>' +
       '</div>';
 
     if (!/\/observer/i.test(location.pathname)) {
       body +=
-        '<div style="background:#665200;padding:6px 8px;margin-bottom:6px">Open the AVA <b>Observer</b> page for live andons.</div>';
+        '<div style="background:#665200;padding:6px 8px;margin-bottom:8px">Open the AVA <b>Observer</b> page for live andons.</div>';
     }
     if (!Object.keys(roster.byCode || {}).length) {
       body +=
-        '<div style="background:#a33;padding:6px 8px;margin-bottom:6px"><b>No CT roster yet</b> — that is why Who is UNASSIGNED. ' +
-        'Open <a href="' +
+        '<div style="background:#a33;padding:6px 8px;margin-bottom:8px"><b>No CT roster yet</b> — open <a href="' +
         CT_URL +
-        '" target="_blank" style="color:#fff">CT Assignments</a> in another tab on this same browser, leave it open, and wait until the orange “Andon roster” pill shows station codes &gt; 0. Then click Copy debug there if it stays at 0.</div>';
+        '" target="_blank" style="color:#fff">CT Assignments</a> in another tab until the Andon roster pill shows stations &gt; 0.</div>';
     } else if (stale) {
       body +=
-        '<div style="background:#a33;padding:6px 8px;margin-bottom:6px">Control Tower roster stale (' +
+        '<div style="background:#a33;padding:6px 8px;margin-bottom:8px">Control Tower roster stale (' +
         fmtWhen(roster.ts) +
         '). Keep <a href="' +
         CT_URL +
         '" target="_blank" style="color:#fff">CT Assignments</a> open.</div>';
     }
 
-    body +=
-      '<table style="width:100%;border-collapse:collapse">' +
-      '<tr style="background:#2c3a4f;text-align:left">' +
-      ['Who', 'What', 'When', 'Station', 'Open']
-        .map(function (h) {
-          return '<th style="padding:4px">' + h + '</th>';
-        })
-        .join('') +
-      '</tr>';
-
     if (!rows.length) {
-      body += '<tr><td colspan="5" style="padding:8px;color:#9ab">No active andons on screen</td></tr>';
+      body +=
+        '<div style="padding:18px;text-align:center;color:#9ab;border:1px dashed #345;border-radius:8px">No active andons on screen</div>';
     } else {
-      for (let i = 0; i < rows.length; i++) {
-        const r = rows[i];
-        const aa = lookup(r.station, roster);
-        const openMs = now() - r.raisedAt;
-        const hot = openMs >= 15 * 6e4;
-        const who = aa.login
-          ? '<b>' +
-            aa.login +
-            '</b>' +
-            (aa.name ? '<div style="color:#9ab;font-size:11px">' + aa.name + '</div>' : '')
-          : '<span style="color:#f90">UNASSIGNED</span><div style="color:#678;font-size:10px">key ' +
-            (aa.key || '?') +
-            '</div>';
-        body +=
-          '<tr style="border-top:1px solid #333;' +
-          (hot ? 'background:#7a1010' : openMs >= 5 * 6e4 ? 'background:#6b5a10' : '') +
-          '">' +
-          '<td style="padding:4px;vertical-align:top">' +
-          who +
-          '</td>' +
-          '<td style="padding:4px;vertical-align:top">' +
-          r.type +
-          '</td>' +
-          '<td style="padding:4px;vertical-align:top;white-space:nowrap">' +
-          fmtWhen(r.raisedAt) +
-          '</td>' +
-          '<td style="padding:4px;vertical-align:top">' +
-          r.station +
-          '</td>' +
-          '<td style="padding:4px;vertical-align:top;white-space:nowrap">' +
-          fmtOpen(openMs) +
-          '</td></tr>';
-      }
+      body += lineBoard(enriched);
     }
-    body += '</table>';
+
     host.innerHTML = body;
 
     const btn = host.querySelector('#mem3-andon-copy');
     if (btn) {
       btn.onclick = function () {
         lastDebug = buildDebug(rows, loadRoster());
-        copyText(JSON.stringify(lastDebug, null, 2)).then(function () {
-          btn.textContent = 'Copied';
-          setTimeout(function () {
-            btn.textContent = 'Copy debug';
-          }, 1200);
-        }).catch(function () {
-          btn.textContent = 'Copy failed';
-          setTimeout(function () {
-            btn.textContent = 'Copy debug';
-          }, 1500);
-        });
+        copyText(JSON.stringify(lastDebug, null, 2))
+          .then(function () {
+            btn.textContent = 'Copied';
+            setTimeout(function () {
+              btn.textContent = 'Copy debug';
+            }, 1200);
+          })
+          .catch(function () {
+            btn.textContent = 'Copy failed';
+            setTimeout(function () {
+              btn.textContent = 'Copy debug';
+            }, 1500);
+          });
       };
     }
     const share = host.querySelector('#mem3-andon-share');
