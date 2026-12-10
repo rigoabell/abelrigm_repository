@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.5.1
+// @version      3.5.2
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login/station from Control Tower. Sized for 150% scale.
@@ -38,7 +38,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.5.1';
+  const VERSION = '3.5.2';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -905,6 +905,79 @@
       }
     }
 
+    function buildCtDebugPayload() {
+      const cur = loadRoster();
+      const onAssignments = /assignments/i.test(location.pathname);
+      const sample = Object.keys(cur.byCode || {})
+        .slice(0, 30)
+        .map(function (k) {
+          const p = cur.byCode[k];
+          return k + ' → ' + (p.name ? p.name + ' / ' : '') + p.login + ' | ' + (p.station || '');
+        });
+      const nameSample = Object.keys(cur.byLogin || {})
+        .slice(0, 12)
+        .map(function (k) {
+          return k + ' → ' + cur.byLogin[k];
+        });
+      return {
+        script: SCRIPT_LABEL,
+        version: VERSION,
+        side: 'control-tower',
+        url: location.href,
+        onAssignments: onAssignments,
+        scrape: lastScrape,
+        identity: identityDebug,
+        rosterStations: Object.keys(cur.byCode || {}).length,
+        namedLogins: Object.keys(cur.byLogin || {}).length,
+        nameSample: nameSample,
+        rosterTs: cur.ts ? fmtWhen(cur.ts) : null,
+        installUrl: SCRIPT_UPDATE_URL,
+        sample: sample,
+        tip: 'Click the green check to copy debug and reload names. Install link is on the AVA panel.',
+      };
+    }
+
+    function ensureCtCheck() {
+      let pill = document.getElementById('mem3-andon-ct-pill');
+      if (pill) return pill;
+      pill = document.createElement('button');
+      pill.id = 'mem3-andon-ct-pill';
+      pill.type = 'button';
+      pill.textContent = '✓';
+      pill.title = 'Andon roster · click = copy debug + reload names';
+      pill.setAttribute('aria-label', 'Andon roster check: copy debug and reload names');
+      pill.style.cssText =
+        'position:fixed;bottom:12px;right:12px;z-index:999999;width:36px;height:36px;padding:0;' +
+        'border-radius:50%;border:2px solid #1a7a3a;background:#1f8f45;color:#fff;' +
+        'font:700 18px/1 Arial,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35)';
+      pill.onclick = function () {
+        const mark = pill.textContent;
+        pill.textContent = '…';
+        pill.style.background = '#2a6b3c';
+        loadEmployeeRoster();
+        copyText(JSON.stringify(buildCtDebugPayload(), null, 2))
+          .then(function () {
+            pill.textContent = '✓';
+            pill.style.background = '#1f8f45';
+            pill.title = 'Copied debug · reloading names…';
+            setTimeout(function () {
+              tick();
+              pill.title = 'Andon roster · click = copy debug + reload names';
+            }, 1200);
+          })
+          .catch(function () {
+            pill.textContent = mark || '✓';
+            pill.style.background = '#a33';
+            setTimeout(function () {
+              pill.style.background = '#1f8f45';
+              pill.title = 'Andon roster · click = copy debug + reload names';
+            }, 1500);
+          });
+      };
+      document.body.appendChild(pill);
+      return pill;
+    }
+
     function tick() {
       if (!document.body) return;
       scrapeProductivityTips();
@@ -915,97 +988,20 @@
       const n = Object.keys(byCode).length || Object.keys(R.byCode || {}).length;
       const named = Object.keys(byLoginNames).length || Object.keys(R.byLogin || {}).length;
       const onAssignments = /assignments/i.test(location.pathname);
-
-      let pill = document.getElementById('mem3-andon-ct-pill');
-      if (!pill) {
-        pill = document.createElement('div');
-        pill.id = 'mem3-andon-ct-pill';
-        pill.style.cssText =
-          'position:fixed;bottom:12px;right:12px;z-index:999999;background:#1b2330;color:#eee;' +
-          'border:2px solid #ff9900;border-radius:6px;padding:8px 10px;font:12px Arial;max-width:340px';
-        document.body.appendChild(pill);
-      }
-      pill.innerHTML =
-        '<b>Andon roster</b> v' +
+      const pill = ensureCtCheck();
+      const ok = named > 0 && n > 0 && onAssignments;
+      pill.style.background = ok ? '#1f8f45' : '#b8860b';
+      pill.style.borderColor = ok ? '#1a7a3a' : '#8a6a00';
+      pill.title =
+        'Andon v' +
         VERSION +
-        '<br>' +
-        (onAssignments ? '' : '<span style="color:#f90">Open /MEM3/assignments</span><br>') +
-        n +
-        ' stations · <b style="color:' +
-        (named ? '#8f8' : '#f66') +
-        '">' +
-        named +
-        ' names</b> → AVA' +
-        '<br><span style="color:#9ab">anchors ' +
-        lastScrape.anchors +
-        ' · station ' +
-        lastScrape.withStation +
         ' · ' +
-        escHtml(identityDebug.lastStatus || 'roster idle') +
-        '</span>' +
-        '<br><button type="button" id="mem3-andon-ct-debug" style="margin-top:4px;cursor:pointer">Copy debug</button> ' +
-        '<button type="button" id="mem3-andon-ct-reload-names" style="margin-top:4px;cursor:pointer">Reload names</button> ' +
-        '<button type="button" id="mem3-andon-ct-share" style="margin-top:4px;cursor:pointer">Copy install link</button>';
-      const btn = pill.querySelector('#mem3-andon-ct-debug');
-      if (btn) {
-        btn.onclick = function () {
-          const cur = loadRoster();
-          const sample = Object.keys(cur.byCode || {})
-            .slice(0, 30)
-            .map(function (k) {
-              const p = cur.byCode[k];
-              return k + ' → ' + (p.name ? p.name + ' / ' : '') + p.login + ' | ' + (p.station || '');
-            });
-          const nameSample = Object.keys(cur.byLogin || {})
-            .slice(0, 12)
-            .map(function (k) {
-              return k + ' → ' + cur.byLogin[k];
-            });
-          const payload = {
-            script: SCRIPT_LABEL,
-            version: VERSION,
-            side: 'control-tower',
-            url: location.href,
-            onAssignments: onAssignments,
-            scrape: lastScrape,
-            identity: identityDebug,
-            rosterStations: Object.keys(cur.byCode || {}).length,
-            namedLogins: Object.keys(cur.byLogin || {}).length,
-            nameSample: nameSample,
-            rosterTs: cur.ts ? fmtWhen(cur.ts) : null,
-            installUrl: SCRIPT_UPDATE_URL,
-            sample: sample,
-            tip: 'namedLogins must be > 0. Click Reload names on Assignments. Keep Productivity Panel running if roster API is blocked.',
-          };
-          copyText(JSON.stringify(payload, null, 2)).then(function () {
-            btn.textContent = 'Copied';
-            setTimeout(function () {
-              btn.textContent = 'Copy debug';
-            }, 1200);
-          });
-        };
-      }
-      const reload = pill.querySelector('#mem3-andon-ct-reload-names');
-      if (reload) {
-        reload.onclick = function () {
-          reload.textContent = 'Loading…';
-          loadEmployeeRoster();
-          setTimeout(function () {
-            tick();
-          }, 1500);
-        };
-      }
-      const share = pill.querySelector('#mem3-andon-ct-share');
-      if (share) {
-        share.onclick = function () {
-          copyText(SCRIPT_UPDATE_URL).then(function () {
-            share.textContent = 'Link copied';
-            setTimeout(function () {
-              share.textContent = 'Copy install link';
-            }, 1200);
-          });
-        };
-      }
+        n +
+        ' stations · ' +
+        named +
+        ' names' +
+        (onAssignments ? '' : ' · open /MEM3/assignments') +
+        ' · click = copy debug + reload names';
     }
 
     installNetHook();
@@ -1601,7 +1597,7 @@
           '</span>'
         : '') +
       '<button type="button" id="mem3-andon-copy" style="margin-left:auto;cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Debug</button>' +
-      '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Link</button>' +
+      '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Copy install link</button>' +
       '</div>';
 
     if (!/\/observer/i.test(location.pathname)) {
@@ -1620,7 +1616,7 @@
         '" target="_blank" style="color:#fff">Assignments</a> open.</div>';
     } else if (matched && !named) {
       body +=
-        '<div style="flex:0 0 auto;background:#665200;padding:3px 6px;font-size:10px">Logins matched, but <b>0 names</b> — reinstall script on CT Assignments and click <b>Reload names</b>.</div>';
+        '<div style="flex:0 0 auto;background:#665200;padding:3px 6px;font-size:10px">Logins matched, but <b>0 names</b> — on CT Assignments click the green ✓ (copies debug + reloads names).</div>';
     }
 
     if (!rows.length) {
@@ -1664,7 +1660,7 @@
         copyText(SCRIPT_UPDATE_URL).then(function () {
           share.textContent = 'Copied';
           setTimeout(function () {
-            share.textContent = 'Link';
+            share.textContent = 'Copy install link';
           }, 1200);
         });
       };
