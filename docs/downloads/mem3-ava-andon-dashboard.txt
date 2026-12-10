@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.3
+// @version      3.4.4
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  One-screen AVA Observer andon analytics (Odd/Even chart + grid + oldest list) with name/login from Control Tower. Sized for 150% scale.
+// @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login from Control Tower. Sized for 150% scale.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -35,7 +35,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.3';
+  const VERSION = '3.4.4';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
   const CRET_LINES = [1, 2, 3, 4];
@@ -43,6 +43,7 @@
   const DASH_H = 'min(83vh, 601px)';
   const CHIP_PER_SIDE = 3;
   const OLDEST_SHOW = 8;
+  const SIDE_GAP = '6px';
   const SCRIPT_UPDATE_URL =
     'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js';
   const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
@@ -925,81 +926,70 @@
     });
   }
 
+  function sideSeries(stats) {
+    const out = [];
+    for (let i = 0; i < stats.length; i++) {
+      const g = stats[i];
+      out.push({ key: 'L' + g.line + 'O', label: 'L' + g.line + ' Odd', n: g.odd.length, color: '#4a9eda', list: g.odd, line: g.line, side: 'Odd' });
+      out.push({ key: 'L' + g.line + 'E', label: 'L' + g.line + ' Even', n: g.even.length, color: '#ff9900', list: g.even, line: g.line, side: 'Even' });
+    }
+    return out;
+  }
+
   function svgGroupedBars(stats) {
-    const W = 480;
+    const series = sideSeries(stats);
+    const W = 520;
     const H = 120;
     const padL = 22;
-    const padB = 18;
-    const padT = 8;
+    const padB = 20;
+    const padT = 10;
     const padR = 8;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     let maxV = 1;
-    for (let i = 0; i < stats.length; i++) {
-      maxV = Math.max(maxV, stats[i].odd.length, stats[i].even.length);
-    }
-    const groupW = plotW / stats.length;
-    const barW = Math.max(8, groupW * 0.28);
+    for (let i = 0; i < series.length; i++) maxV = Math.max(maxV, series[i].n);
+    const slotW = plotW / series.length;
+    const barW = Math.max(10, slotW * 0.55);
     let bars = '';
     let labels = '';
-    for (let i = 0; i < stats.length; i++) {
-      const g = stats[i];
-      const cx = padL + groupW * i + groupW / 2;
-      const oddH = (g.odd.length / maxV) * plotH;
-      const evenH = (g.even.length / maxV) * plotH;
-      const oddX = cx - barW - 2;
-      const evenX = cx + 2;
-      const oddY = padT + plotH - oddH;
-      const evenY = padT + plotH - evenH;
+    for (let i = 0; i < series.length; i++) {
+      const s = series[i];
+      const cx = padL + slotW * i + slotW / 2;
+      const h = (s.n / maxV) * plotH;
+      const x = cx - barW / 2;
+      const y = padT + plotH - h;
       bars +=
         '<rect x="' +
-        oddX +
+        x +
         '" y="' +
-        oddY +
+        y +
         '" width="' +
         barW +
         '" height="' +
-        Math.max(oddH, g.odd.length ? 2 : 0) +
-        '" fill="#4a9eda" rx="2"/>' +
-        '<rect x="' +
-        evenX +
-        '" y="' +
-        evenY +
-        '" width="' +
-        barW +
-        '" height="' +
-        Math.max(evenH, g.even.length ? 2 : 0) +
-        '" fill="#ff9900" rx="2"/>';
-      if (g.odd.length) {
+        Math.max(h, s.n ? 2 : 0) +
+        '" fill="' +
+        s.color +
+        '" rx="2"/>';
+      if (s.n) {
         bars +=
           '<text x="' +
-          (oddX + barW / 2) +
+          cx +
           '" y="' +
-          (oddY - 2) +
+          (y - 2) +
           '" text-anchor="middle" fill="#cde" font-size="9">' +
-          g.odd.length +
-          '</text>';
-      }
-      if (g.even.length) {
-        bars +=
-          '<text x="' +
-          (evenX + barW / 2) +
-          '" y="' +
-          (evenY - 2) +
-          '" text-anchor="middle" fill="#cde" font-size="9">' +
-          g.even.length +
+          s.n +
           '</text>';
       }
       labels +=
         '<text x="' +
         cx +
         '" y="' +
-        (H - 4) +
-        '" text-anchor="middle" fill="#9ab" font-size="10">L' +
-        g.line +
+        (H - 5) +
+        '" text-anchor="middle" fill="#9ab" font-size="8">L' +
+        s.line +
+        (s.side === 'Odd' ? 'O' : 'E') +
         '</text>';
     }
-    // y axis ticks
     let grid = '';
     for (let t = 0; t <= maxV; t++) {
       if (maxV > 4 && t % Math.ceil(maxV / 3) !== 0 && t !== maxV) continue;
@@ -1054,30 +1044,42 @@
     );
   }
 
-  function sideStack(label, list, color) {
+  function sideTile(line, side, list, color) {
     const sorted = list.slice().sort(function (a, b) {
       return b.openMs - a.openMs;
     });
     const show = sorted.slice(0, CHIP_PER_SIDE);
     const more = sorted.length - show.length;
+    const hot = list.filter(function (r) {
+      return r.openMs >= 10 * 6e4;
+    }).length;
     return (
-      '<div style="flex:1;min-width:0">' +
-      '<div style="display:flex;justify-content:space-between;color:' +
+      '<div style="background:#1b2330;border:1px solid ' +
+      (hot ? '#a33' : '#2c3a4f') +
+      ';border-radius:6px;padding:5px 6px;min-height:0;overflow:hidden;display:flex;flex-direction:column">' +
+      '<div style="display:flex;align-items:baseline;gap:5px;margin-bottom:3px">' +
+      '<span style="font-weight:800;font-size:11px;color:' +
       color +
-      ';font-weight:800;font-size:10px;margin-bottom:2px">' +
-      '<span>' +
-      label +
-      '</span><span>' +
+      '">L' +
+      line +
+      ' ' +
+      side +
+      '</span>' +
+      '<span style="color:#9ab;font-size:10px">' +
       list.length +
-      '</span></div>' +
-      (show.length ? show.map(miniChip).join('') : '<div style="color:#456;font-size:10px;padding:4px 0">—</div>') +
+      '</span>' +
+      (hot ? '<span style="color:#f66;font-size:9px;margin-left:auto">' + hot + ' hot</span>' : '') +
+      '</div>' +
+      '<div style="flex:1;min-height:0;overflow:hidden">' +
+      (show.length ? show.map(miniChip).join('') : '<div style="color:#456;font-size:10px;padding:6px 0;text-align:center">Clear</div>') +
       (more > 0 ? '<div style="color:#9ab;font-size:9px">+' + more + ' more</div>' : '') +
-      '</div>'
+      '</div></div>'
     );
   }
 
   function lineBoard(enriched) {
     const stats = lineStats(enriched);
+    const series = sideSeries(stats);
     const other = enriched.filter(function (r) {
       return !r.cret || CRET_LINES.indexOf(r.line) === -1;
     });
@@ -1085,36 +1087,20 @@
     let html =
       '<div style="flex:0 0 auto;background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:4px 6px 2px">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0">' +
-      '<span style="font-weight:800;color:#ff9900;font-size:10px">COUNT BY LINE · ODD / EVEN</span>' +
+      '<span style="font-weight:800;color:#ff9900;font-size:10px">COUNT BY SIDE · EACH LINE ODD / EVEN</span>' +
       '<span style="color:#9ab;font-size:9px"><span style="color:#4a9eda">■</span> Odd &nbsp;<span style="color:#ff9900">■</span> Even</span>' +
       '</div>' +
       svgGroupedBars(stats) +
       '</div>';
 
+    // 8 equal tiles — L1 Odd is as separate from L1 Even as from any other side
     html +=
-      '<div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:5px;flex:1;min-height:0;overflow:hidden">';
-    for (let i = 0; i < stats.length; i++) {
-      const g = stats[i];
-      const hot = g.all.filter(function (r) {
-        return r.openMs >= 10 * 6e4;
-      }).length;
-      html +=
-        '<div style="background:#1b2330;border:1px solid ' +
-        (hot ? '#a33' : '#2c3a4f') +
-        ';border-radius:6px;padding:5px 6px;min-height:0;overflow:hidden;display:flex;flex-direction:column">' +
-        '<div style="display:flex;align-items:baseline;gap:6px;margin-bottom:3px">' +
-        '<span style="font-weight:800;font-size:12px">L' +
-        g.line +
-        '</span>' +
-        '<span style="color:#9ab;font-size:10px">' +
-        g.total +
-        ' active</span>' +
-        (hot ? '<span style="color:#f66;font-size:10px;margin-left:auto">' + hot + ' hot</span>' : '') +
-        '</div>' +
-        '<div style="display:flex;gap:6px;min-height:0;flex:1">' +
-        sideStack('Odd', g.odd, '#4a9eda') +
-        sideStack('Even', g.even, '#ff9900') +
-        '</div></div>';
+      '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:' +
+      SIDE_GAP +
+      ';flex:1;min-height:0;overflow:hidden">';
+    for (let i = 0; i < series.length; i++) {
+      const s = series[i];
+      html += sideTile(s.line, s.side, s.list, s.color);
     }
     html += '</div>';
 
