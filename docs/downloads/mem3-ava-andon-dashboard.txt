@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.4
+// @version      3.4.5
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login from Control Tower. Sized for 150% scale.
+// @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login/station from Control Tower. Sized for 150% scale.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -35,10 +35,13 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.4';
+  const VERSION = '3.4.5';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
+  const KEY_LOGIN = /^(login|alias|username|user|userlogin|employeelogin)$/i;
+  const KEY_NAME = /^(name|fullname|full_name|employeename|employee_name|associatename)$/i;
   const CRET_LINES = [1, 2, 3, 4];
+  const WAREHOUSE = 'MEM3';
   // ~10% taller than 3.4.2 (was min(75vh, 546px)).
   const DASH_H = 'min(83vh, 601px)';
   const CHIP_PER_SIDE = 3;
@@ -131,16 +134,32 @@
 
   function isBlankLogin(login) {
     const s = String(login || '').trim();
-    return !s || /^(none|null|n\/a|-|—|unassigned)$/i.test(s);
+    return !s || /^(none|null|n\/a|-|—|unassigned|disabled|override|idle|uph)$/i.test(s);
   }
 
   function looksLikeLogin(text) {
     // Same rule as Productivity Panel for CT board anchors, plus badge numbers.
     const s = String(text || '').trim();
     if (isBlankLogin(s)) return false;
+    if (/uph|idle|override/i.test(s)) return false;
     if (/^[a-z][a-z0-9._-]{2,31}$/i.test(s)) return true;
     if (/^\d{6,12}$/.test(s)) return true;
     return false;
+  }
+
+  function isMetricJunk(text) {
+    const s = String(text || '');
+    return /\bUPH\b|\bIDLE\b|\bOverride\b|\d+(?:\.\d+)?\s*%/i.test(s);
+  }
+
+  function isPersonName(text) {
+    const s = String(text || '')
+      .replace(/\s*Status\b.*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!s || s.length > 80) return false;
+    if (isMetricJunk(s) || looksLikeLogin(s)) return false;
+    return PERSON_NAME_RE.test(s);
   }
 
   function cleanStationText(text) {
@@ -149,7 +168,8 @@
     station = station.replace(/\s+\d+(?:\.\d+)?\s+UPH\b.*$/i, '');
     station = station.replace(/\s+\d+(?:\.\d+)?%\s+IDLE\b.*$/i, '');
     station = station.replace(/\s+[—–-]\s+IDLE\b.*$/i, '');
-    station = station.replace(/\s+IDLE NOW\b.*$/i, '');
+    station = station.replace(/\s+IDLE(?:\s+NOW)?\b.*$/i, '');
+    station = station.replace(/\s+Override\b.*$/i, '');
     return station.replace(/\s+/g, ' ').replace(/\s*\|\s*$/, '').trim();
   }
 
@@ -171,22 +191,51 @@
     return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
   }
 
+  // Only keep real associate names (Last, First). Never UPH / IDLE / status.
   function cleanPersonName(n) {
-    return String(n || '')
+    const s = String(n || '')
       .replace(/\s*Status\b.*$/i, '')
       .replace(/\s+/g, ' ')
       .trim();
+    return isPersonName(s) ? s : '';
+  }
+
+  function scrubRosterMaps(byCode, byLogin) {
+    const names = Object.create(null);
+    const srcNames = byLogin || {};
+    const nameKeys = Object.keys(srcNames);
+    for (let i = 0; i < nameKeys.length; i++) {
+      const n = cleanPersonName(srcNames[nameKeys[i]]);
+      if (n) names[String(nameKeys[i]).toLowerCase()] = n;
+    }
+    const codes = Object.keys(byCode || {});
+    const out = Object.create(null);
+    for (let i = 0; i < codes.length; i++) {
+      const p = byCode[codes[i]];
+      if (!p || isBlankLogin(p.login)) continue;
+      const login = String(p.login).trim();
+      const key = login.toLowerCase();
+      const name = cleanPersonName(p.name) || names[key] || '';
+      if (name) names[key] = name;
+      out[codes[i]] = {
+        login: login,
+        name: name,
+        station: cleanStationText(p.station || ''),
+      };
+    }
+    return { byCode: out, byLogin: names };
   }
 
   function loadRoster() {
     const raw = GM_getValue('roster', null);
     if (!raw || typeof raw !== 'object') return { ts: 0, byCode: {}, byLogin: {}, stations: 0 };
     if (raw.byCode) {
+      const scrubbed = scrubRosterMaps(raw.byCode || {}, raw.byLogin || {});
       return {
         ts: raw.ts || 0,
-        byCode: raw.byCode || {},
-        byLogin: raw.byLogin || {},
-        stations: raw.stations || Object.keys(raw.byCode || {}).length,
+        byCode: scrubbed.byCode,
+        byLogin: scrubbed.byLogin,
+        stations: Object.keys(scrubbed.byCode).length,
       };
     }
     // Migrate Matcher shape
@@ -205,28 +254,21 @@
         byCode[codes[c]] = {
           login: login,
           name: name,
-          station: String(rec.station || ''),
+          station: cleanStationText(rec.station || ''),
         };
       }
     }
-    return { ts: raw.ts || 0, byCode: byCode, byLogin: byLogin, stations: Object.keys(byCode).length };
+    const scrubbed = scrubRosterMaps(byCode, byLogin);
+    return { ts: raw.ts || 0, byCode: scrubbed.byCode, byLogin: scrubbed.byLogin, stations: Object.keys(scrubbed.byCode).length };
   }
 
   function saveRoster(byCode, byLogin) {
-    const names = byLogin || Object.create(null);
-    const codes = Object.keys(byCode);
-    for (let i = 0; i < codes.length; i++) {
-      const p = byCode[codes[i]];
-      if (!p || !p.login) continue;
-      const key = String(p.login).toLowerCase();
-      if (p.name) names[key] = cleanPersonName(p.name);
-      else if (names[key] && !p.name) p.name = names[key];
-    }
+    const scrubbed = scrubRosterMaps(byCode || {}, byLogin || {});
     GM_setValue('roster', {
       ts: now(),
-      byCode: byCode,
-      byLogin: names,
-      stations: codes.length,
+      byCode: scrubbed.byCode,
+      byLogin: scrubbed.byLogin,
+      stations: Object.keys(scrubbed.byCode).length,
     });
   }
 
@@ -446,8 +488,9 @@
     }
 
     function addCodes(byCode, login, name, stationText) {
-      if (isBlankLogin(login)) return 0;
-      const codes = stationCodes(stationText);
+      if (isBlankLogin(login) || !looksLikeLogin(login)) return 0;
+      const station = cleanStationText(stationText).slice(0, 200);
+      const codes = stationCodes(station);
       if (!codes.length) return 0;
       rememberName(login, name);
       const resolved =
@@ -455,7 +498,7 @@
       const person = {
         login: String(login).trim(),
         name: resolved,
-        station: String(stationText || '').slice(0, 200),
+        station: station,
       };
       for (let i = 0; i < codes.length; i++) byCode[codes[i]] = person;
       return codes.length;
@@ -473,21 +516,56 @@
       return station;
     }
 
+    function nameFromReact(el) {
+      if (!el) return '';
+      let keys = [];
+      try {
+        keys = Object.keys(el);
+      } catch (e) {
+        return '';
+      }
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        if (key.indexOf('__reactFiber') !== 0 && key.indexOf('__reactInternalInstance') !== 0) continue;
+        let node = el[key];
+        let hops = 0;
+        while (node && hops < 12) {
+          const props = node.memoizedProps || node.pendingProps;
+          if (props && typeof props === 'object') {
+            const tryKeys = ['name', 'fullName', 'employeeName', 'associateName', 'displayName', 'title', 'aria-label', 'alt'];
+            for (let k = 0; k < tryKeys.length; k++) {
+              const n = cleanPersonName(props[tryKeys[k]]);
+              if (n) return n;
+            }
+            if (props.children && typeof props.children === 'string') {
+              const n = cleanPersonName(props.children);
+              if (n) return n;
+            }
+          }
+          node = node.return;
+          hops++;
+        }
+      }
+      return '';
+    }
+
     function nameFromRow(anchor, login) {
+      const cached = byLoginNames[String(login || '').toLowerCase()];
+      if (cached) return cached;
       const tr = anchor && anchor.closest ? anchor.closest('tr') : null;
       if (!tr) return '';
+      const fromReact = nameFromReact(anchor) || nameFromReact(tr);
+      if (fromReact) return fromReact;
       const img = tr.querySelector('img[alt]');
       if (img) {
         const alt = cleanPersonName(img.getAttribute('alt') || '');
-        if (alt && !looksLikeLogin(alt) && alt.length >= 3 && alt.length < 80) return alt;
+        if (alt) return alt;
       }
       const titled = cleanPersonName(anchor.getAttribute('title') || anchor.getAttribute('aria-label') || '');
-      if (titled && titled.toLowerCase() !== String(login).toLowerCase() && !looksLikeLogin(titled)) {
-        return titled;
-      }
+      if (titled) return titled;
       const text = (tr.innerText || '').replace(/\s+/g, ' ').trim();
       const comma = text.match(/\b([A-Za-z][A-Za-z'`. -]{1,40},\s*[A-Za-z][A-Za-z'`. -]{1,40})\b/);
-      if (comma && PERSON_NAME_RE.test(comma[1])) return cleanPersonName(comma[1]);
+      if (comma) return cleanPersonName(comma[1]);
       return '';
     }
 
@@ -559,47 +637,66 @@
       return byCode;
     }
 
-    // Also harvest assignment / roster JSON if the page loads it
-    function walkHarvest(node, byCode, depth) {
-      if (!node || typeof node !== 'object' || depth > 12) return;
-      if (Array.isArray(node)) {
-        for (let i = 0; i < node.length; i++) walkHarvest(node[i], byCode, depth + 1);
-        return;
-      }
-      let login = '';
-      let station = '';
-      let name = '';
-      const keys = Object.keys(node);
-      for (let i = 0; i < keys.length; i++) {
-        const k = keys[i];
-        const v = node[k];
-        if (v && typeof v === 'object') {
-          walkHarvest(v, byCode, depth + 1);
+    // Harvest login → Last, First from CT / FCLM JSON (strict name only).
+    function harvestIdentities(data) {
+      let budget = 1000000;
+      const stack = [data];
+      while (stack.length && budget > 0) {
+        const node = stack.pop();
+        budget--;
+        if (!node || typeof node !== 'object') continue;
+        if (Array.isArray(node)) {
+          for (let i = 0; i < node.length; i++) stack.push(node[i]);
           continue;
         }
-        if (v == null) continue;
-        const s = String(v).trim();
-        if (!s || s.length > 200) continue;
-        if (/^(login|alias|userlogin|employeelogin|user|username)$/i.test(k) && looksLikeLogin(s)) login = s;
-        else if (/^(name|fullname|employeename|associatename|displayname)$/i.test(k)) {
-          if (PERSON_NAME_RE.test(s) || (/[A-Za-z]/.test(s) && s.length < 80 && !looksLikeLogin(s))) name = s;
-        } else if (/station|location|workstation/i.test(k) && stationCodes(s).length) station = s;
-        else if (/Station\s+\d+\s*[-–]\s*\d+/i.test(s) || /^\d+\s*[-–]\s*\d+$/.test(s)) station = station || s;
+        let keys;
+        try {
+          keys = Object.keys(node);
+        } catch (e) {
+          continue;
+        }
+        let login = '';
+        let name = '';
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          const v = node[k];
+          if (v && typeof v === 'object') {
+            stack.push(v);
+            continue;
+          }
+          if (v == null) continue;
+          const s = String(v).trim();
+          if (!s || s.length > 120) continue;
+          if (KEY_LOGIN.test(k) && looksLikeLogin(s)) login = s;
+          else if (KEY_NAME.test(k) && isPersonName(s)) name = cleanPersonName(s);
+        }
+        if (login && name) rememberName(login, name);
       }
-      if (login && name) rememberName(login, name);
-      if (login && station) addCodes(byCode, login, name, station);
+    }
+
+    function applyNamesToBoard(byCode) {
+      const codes = Object.keys(byCode);
+      for (let i = 0; i < codes.length; i++) {
+        const p = byCode[codes[i]];
+        if (!p || !p.login) continue;
+        const n = cleanPersonName(p.name) || byLoginNames[String(p.login).toLowerCase()] || '';
+        if (n) p.name = n;
+        p.station = cleanStationText(p.station || '');
+      }
+      return byCode;
+    }
+
+    function mergePayload(body) {
+      try {
+        if (typeof body !== 'string' || body.length > 4e6 || !/^\s*[\[{]/.test(body)) return;
+        const j = JSON.parse(body);
+        harvestIdentities(j);
+        const byCode = applyNamesToBoard(scrapeRoster());
+        if (Object.keys(byCode).length) saveRoster(byCode, byLoginNames);
+      } catch (e) { /* ignore */ }
     }
 
     function installNetHook() {
-      const merge = function (body) {
-        try {
-          if (typeof body !== 'string' || body.length > 4e6 || !/^\s*[\[{]/.test(body)) return;
-          const j = JSON.parse(body);
-          const byCode = scrapeRoster();
-          walkHarvest(j, byCode, 0);
-          if (Object.keys(byCode).length) saveRoster(byCode, byLoginNames);
-        } catch (e) { /* ignore */ }
-      };
       try {
         const of = window.fetch;
         if (of && !of.__mem3Andon) {
@@ -609,7 +706,7 @@
               try {
                 r.clone()
                   .text()
-                  .then(merge)
+                  .then(mergePayload)
                   .catch(function () {});
               } catch (e) { /* ignore */ }
               return r;
@@ -631,8 +728,10 @@
           proto.send = function () {
             this.addEventListener('load', function () {
               try {
-                if (!this.responseType || this.responseType === 'text' || this.responseType === '') {
-                  merge(this.responseText);
+                if (!this.responseType || this.responseType === 'text' || this.responseType === '' || this.responseType === 'json') {
+                  const payload =
+                    this.responseType === 'json' ? JSON.stringify(this.response) : this.responseText;
+                  mergePayload(payload);
                 }
               } catch (e) { /* ignore */ }
             });
@@ -643,9 +742,27 @@
       } catch (e) { /* ignore */ }
     }
 
+    function loadEmployeeRoster() {
+      try {
+        fetch('/api/v1/get_employee_roster', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ whid: WAREHOUSE }),
+        })
+          .then(function (r) {
+            return r.text();
+          })
+          .then(function (text) {
+            mergePayload(text);
+          })
+          .catch(function () {});
+      } catch (e) { /* ignore */ }
+    }
+
     function tick() {
       if (!document.body) return;
-      const byCode = scrapeRoster();
+      const byCode = applyNamesToBoard(scrapeRoster());
       if (Object.keys(byCode).length) saveRoster(byCode, byLoginNames);
 
       const R = loadRoster();
@@ -726,6 +843,8 @@
     }
 
     installNetHook();
+    loadEmployeeRoster();
+    setTimeout(loadEmployeeRoster, 4000);
     startSilentUpdates();
     setInterval(tick, 2500);
     tick();
@@ -882,7 +1001,7 @@
         raisedAt: r.raisedAt,
         openMs: openMs,
         login: aa.login || '',
-        name: aa.name || '',
+        name: cleanPersonName(aa.name || ''),
         key: aa.key,
         matched: !!aa.login,
         line: place.line,
@@ -895,13 +1014,14 @@
   }
 
   function shortName(r) {
-    if (r.name) {
-      // "Last, First" → "First Last" short, or keep Last
-      const m = r.name.match(/^([^,]+),\s*([^\s]+)/);
+    const name = cleanPersonName(r && r.name);
+    if (name) {
+      // "Last, First" → "First Last"
+      const m = name.match(/^([^,]+),\s*([^\s]+)/);
       if (m) return (m[2] + ' ' + m[1]).slice(0, 18);
-      return r.name.slice(0, 18);
+      return name.slice(0, 18);
     }
-    return r.login ? r.login.slice(0, 14) : '—';
+    return r && r.login ? String(r.login).slice(0, 14) : '—';
   }
 
   function shortType(t) {
@@ -1132,8 +1252,9 @@
     } else {
       for (let i = 0; i < show.length; i++) {
         const r = show[i];
-        const who = r.name
-          ? escHtml(r.name) +
+        const name = cleanPersonName(r.name);
+        const who = name
+          ? escHtml(name) +
             '<div style="color:#9ab;font-size:9px;font-weight:600">' +
             escHtml(r.login || '') +
             '</div>'
@@ -1157,7 +1278,7 @@
           '<div style="margin-top:2px;font-size:9px;color:#9ab">' +
           escHtml(r.label || '') +
           ' · ' +
-          escHtml(r.station) +
+          escHtml(cleanStationText(r.station || '')) +
           '</div></div>';
       }
     }
@@ -1166,7 +1287,7 @@
       '<div style="height:100%;min-height:0;display:flex;flex-direction:column;background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:6px;overflow:hidden">' +
       '<div style="flex:0 0 auto;display:flex;align-items:baseline;gap:6px;margin-bottom:6px">' +
       '<span style="font-weight:800;color:#ff9900;font-size:11px">OLDEST</span>' +
-      '<span style="color:#9ab;font-size:9px">who · what</span>' +
+      '<span style="color:#9ab;font-size:9px">name · login · station</span>' +
       (more > 0 ? '<span style="margin-left:auto;color:#678;font-size:9px">+' + more + '</span>' : '') +
       '</div>' +
       '<div style="flex:1;min-height:0;overflow:hidden">' +
