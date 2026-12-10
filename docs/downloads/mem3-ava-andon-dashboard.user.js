@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.1
+// @version      3.4.2
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  One-screen AVA Observer andon analytics (Odd/Even line chart + grid) with name/login from Control Tower. Taller panel, no age mix. Sized for 150% scale.
+// @description  One-screen AVA Observer andon analytics (Odd/Even line chart + grid) with name/login from Control Tower. No age mix. Sized for 150% scale.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -35,13 +35,13 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.1';
+  const VERSION = '3.4.2';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
   const CRET_LINES = [1, 2, 3, 4];
-  // ~2x the previous panel height; still no internal scroll at ~150% scale.
-  const DASH_H = 'min(116vh, 840px)';
-  const CHIP_PER_SIDE = 4;
+  // ~65% of the 3.4.1 tall panel (was min(116vh, 840px)).
+  const DASH_H = 'min(75vh, 546px)';
+  const CHIP_PER_SIDE = 3;
   const SCRIPT_UPDATE_URL =
     'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js';
   const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
@@ -926,7 +926,7 @@
 
   function svgGroupedBars(stats) {
     const W = 480;
-    const H = 180;
+    const H = 120;
     const padL = 22;
     const padB = 18;
     const padT = 8;
@@ -1026,7 +1026,7 @@
       W +
       ' ' +
       H +
-      '" width="100%" height="180" preserveAspectRatio="xMidYMid meet" style="display:block">' +
+      '" width="100%" height="120" preserveAspectRatio="xMidYMid meet" style="display:block">' +
       grid +
       bars +
       labels +
