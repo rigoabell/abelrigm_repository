@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.6.0
+// @version      3.6.1
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  AVA andon Odd/Even dashboard with CT names and one SharePoint CSV per Day/Night shift in AVA Record.
@@ -43,7 +43,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.6.0';
+  const VERSION = '3.6.1';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -78,6 +78,8 @@
   const SHIFT_LOG_KEY = 'shiftActivity';
   const SHIFT_SYNC_KEY = 'shiftSync';
   const SHIFT_SYNC_MS = 60 * 1000;
+  // ~2 render cycles (~4s) after an andon leaves the Observer board.
+  const CLEAR_AFTER_MISS = 2;
   const isAVA = /ava\.robotics/.test(location.host);
   const now = () => Date.now();
   const strip0 = (x) => String(x).replace(/^0+(?=\d)/, '');
@@ -371,39 +373,104 @@
     const store = pruneShiftStore(loadShiftStore());
     const bucket = ensureShiftBucket(store, shift);
     const active = Object.create(null);
+    const openKeyByLogic = Object.create(null);
     const ts = now();
+    let closedSomething = false;
+
+    const epKeys = Object.keys(bucket.episodes || {});
+    for (let i = 0; i < epKeys.length; i++) {
+      const ep = bucket.episodes[epKeys[i]];
+      if (ep && ep.status === 'open' && ep.id) openKeyByLogic[ep.id] = epKeys[i];
+    }
+
     for (let i = 0; i < enriched.length; i++) {
       const r = enriched[i];
-      const id = r.id || r.station + '|' + r.type;
-      active[id] = true;
-      const prev = bucket.episodes[id] || {};
-      bucket.episodes[id] = {
-        id: id,
-        station: r.station || prev.station || '',
-        key: r.key || prev.key || '',
-        type: r.type || prev.type || '',
-        login: r.login || prev.login || '',
-        name: cleanPersonName(r.name) || prev.name || '',
-        label: r.label || prev.label || '',
-        raisedAt: Math.min(prev.raisedAt || r.raisedAt || ts, r.raisedAt || ts),
-        clearedAt: null,
-        lastSeen: ts,
-        status: 'open',
-        openMs: 0,
-      };
+      const logicId = r.id || r.station + '|' + r.type;
+      active[logicId] = true;
+      const existingKey = openKeyByLogic[logicId];
+      if (existingKey && bucket.episodes[existingKey]) {
+        const prev = bucket.episodes[existingKey];
+        prev.station = r.station || prev.station || '';
+        prev.key = r.key || prev.key || '';
+        prev.type = r.type || prev.type || '';
+        prev.login = r.login || prev.login || '';
+        prev.name = cleanPersonName(r.name) || prev.name || '';
+        prev.label = r.label || prev.label || '';
+        prev.raisedAt = Math.min(prev.raisedAt || r.raisedAt || ts, r.raisedAt || ts);
+        prev.lastSeen = ts;
+        prev.miss = 0;
+        prev.status = 'open';
+        prev.clearedAt = null;
+        prev.openMs = 0;
+      } else {
+        const raisedAt = r.raisedAt || ts;
+        const epKey = logicId + '@' + raisedAt;
+        bucket.episodes[epKey] = {
+          id: logicId,
+          station: r.station || '',
+          key: r.key || '',
+          type: r.type || '',
+          login: r.login || '',
+          name: cleanPersonName(r.name) || '',
+          label: r.label || '',
+          raisedAt: raisedAt,
+          clearedAt: null,
+          lastSeen: ts,
+          miss: 0,
+          status: 'open',
+          openMs: 0,
+        };
+        openKeyByLogic[logicId] = epKey;
+      }
     }
-    const ids = Object.keys(bucket.episodes);
-    for (let i = 0; i < ids.length; i++) {
-      const ep = bucket.episodes[ids[i]];
+
+    const keys = Object.keys(bucket.episodes);
+    for (let i = 0; i < keys.length; i++) {
+      const ep = bucket.episodes[keys[i]];
       if (!ep || ep.status !== 'open') continue;
-      if (active[ids[i]]) continue;
-      if (ts - (ep.lastSeen || 0) < 15000) continue;
+      if (active[ep.id]) continue;
+      ep.miss = (ep.miss || 0) + 1;
+      if (ep.miss < CLEAR_AFTER_MISS) continue;
       ep.clearedAt = ts;
       ep.status = 'closed';
       ep.openMs = Math.max(0, ep.clearedAt - (ep.raisedAt || ep.clearedAt));
+      closedSomething = true;
     }
+
     saveShiftStore(store);
+    if (closedSomething) {
+      lastShiftSyncAt = 0;
+      setTimeout(function () {
+        syncShiftToSharePoint(true);
+      }, 300);
+    }
     return shift;
+  }
+
+  function shiftEpisodeStats(bucket) {
+    const eps = (bucket && bucket.episodes) || {};
+    const keys = Object.keys(eps);
+    let open = 0;
+    let closed = 0;
+    const sampleClosed = [];
+    for (let i = 0; i < keys.length; i++) {
+      const ep = eps[keys[i]];
+      if (!ep) continue;
+      if (ep.status === 'closed') {
+        closed++;
+        if (sampleClosed.length < 8) {
+          sampleClosed.push({
+            station: ep.station,
+            type: ep.type,
+            login: ep.login || null,
+            raisedAt: fmtWhen(ep.raisedAt),
+            clearedAt: fmtWhen(ep.clearedAt),
+            durationMin: ((ep.openMs || 0) / 60000).toFixed(1),
+          });
+        }
+      } else open++;
+    }
+    return { open: open, closed: closed, total: keys.length, sampleClosed: sampleClosed };
   }
 
   function csvEscape(v) {
@@ -1940,7 +2007,12 @@
       shift: currentShift(),
       shiftSync: loadShiftSync(),
       shiftFolder: SP_FOLDER_URL,
-      tip: 'Each Day/Night shift writes one CSV into SharePoint AVA Record. Click Save shift if SP shows !. First save may need SharePoint signed in once.',
+      shiftEpisodes: (function () {
+        const shift = currentShift();
+        const store = loadShiftStore();
+        return shiftEpisodeStats(store[shift.id]);
+      })(),
+      tip: 'Clears write cleared_at after ~4s off the board, then sync to SharePoint. Check shiftEpisodes.closed / sampleClosed in debug.',
     };
   }
 
