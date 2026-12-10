@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon
 // @namespace    mem3-andon-tracker
-// @version      3.8.0
+// @version      3.8.1
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon.user.js
 // @description  Tracks AVA andons with CT who/station matching, Odd/Even live board, and master-written Day/Night SharePoint shift logs.
@@ -52,7 +52,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.8.0';
+  const VERSION = '3.8.1';
   const SCRIPT_LABEL = 'MEM3 Andon Tracker';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -2318,7 +2318,9 @@
       '<div style="flex:0 0 auto;display:flex;flex-direction:column;gap:3px;min-height:0">' +
       '<div style="display:flex;gap:8px;align-items:center;min-height:0;flex-wrap:nowrap">' +
       '<div style="display:flex;flex-direction:column;gap:0;min-width:0;line-height:1.15">' +
-      '<b style="color:#ff9900;font-size:12px;white-space:nowrap">Andon · Odd/Even</b>' +
+      '<b style="color:#ff9900;font-size:12px;white-space:nowrap">' +
+      escHtml(SCRIPT_LABEL) +
+      '</b>' +
       '<span style="color:#7a8a9a;font-size:9px;white-space:nowrap">developed by abelrigm · v' +
       VERSION +
       '</span>' +
