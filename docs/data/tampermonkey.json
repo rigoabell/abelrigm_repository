@@ -136,8 +136,8 @@
     "name": "MEM3 Andon Tracker (abelrigm)",
     "category": "Control Tower",
     "summary": "Tracks AVA andons, matches CT associates, and logs each Day/Night shift to SharePoint.",
-    "detail": "Live Odd/Even andon board in AVA Observer with station, issue, name, and duration. Control Tower Assignments supplies who is at each station. Only the master (password MEM3) writes Day/Night CSVs into OneDrive AVA Record; Become master takes over the previous writer. Viewers still see the live board. Update checks poll raw main every 5 minutes.",
-    "version": "1.0.1",
+    "detail": "Live Odd/Even andon board in AVA Observer with station, issue, name, and duration. Control Tower Assignments supplies who is at each station. Only the master (password MEM3) writes Day/Night CSVs into OneDrive AVA Record; Become master takes over the previous writer. Viewers still see the live board. Update checks poll raw main every 5 minutes. Legacy alias files keep older @name/@updateURL so 3.7.x installs can still upgrade.",
+    "version": "3.8.0",
     "runsOn": "prod-na.ava.robotics.amazon.dev, beta.control-tower.meta.amazon.dev, control-tower.meta.amazon.dev",
     "file": "downloads/mem3-andon-tracker.txt",
     "downloadName": "MEM3 Andon Tracker (abelrigm).txt"

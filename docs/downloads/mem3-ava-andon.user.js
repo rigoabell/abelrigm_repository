@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name         MEM3 Andon Tracker
+// @name         MEM3 AVA Andon
 // @namespace    mem3-andon-tracker
-// @version      1.0.1
-// @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-andon-tracker.user.js
-// @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-andon-tracker.user.js
+// @version      3.8.0
+// @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon.user.js
+// @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon.user.js
 // @description  Tracks AVA andons with CT who/station matching, Odd/Even live board, and master-written Day/Night SharePoint shift logs.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
@@ -32,6 +32,12 @@
   Share / install from the raw main URL (same as @updateURL). Installed copies
   poll that file every 5 minutes and prompt when @version on main is newer.
 
+  Legacy paste-in aliases (keep their own @name / @updateURL so old installs update):
+    docs/downloads/mem3-ava-andon.user.js
+    docs/downloads/mem3-ava-andon-dashboard.user.js
+  Identity strings kept for silent checks: MEM3 Andon Tracker / MEM3 AVA Andon /
+  MEM3 AVA Andon Dashboard. Version stays above the old 3.7.x line so those clients upgrade.
+
   AVA mounts into the empty Observer column:
     #root … div:nth-of-type(3) > div.col  (the col that is only &nbsp;)
 
@@ -46,7 +52,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.0.1';
+  const VERSION = '3.8.0';
   const SCRIPT_LABEL = 'MEM3 Andon Tracker';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -1189,7 +1195,13 @@
         const src = r.responseText || '';
         if (r.status < 200 || r.status >= 400) return;
         if (src.indexOf('==UserScript==') === -1) return;
-        if (src.indexOf('MEM3 Andon Tracker') === -1 && src.indexOf('MEM3 AVA Andon') === -1) return;
+        if (
+          src.indexOf('MEM3 Andon Tracker') === -1 &&
+          src.indexOf('MEM3 AVA Andon Dashboard') === -1 &&
+          src.indexOf('MEM3 AVA Andon') === -1
+        ) {
+          return;
+        }
         const m = /@version\s+(\S+)/.exec(src);
         if (!m) return;
         const remote = m[1];
