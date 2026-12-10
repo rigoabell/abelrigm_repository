@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.6.1
+// @version      3.6.2
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  AVA andon Odd/Even dashboard with CT names and one SharePoint CSV per Day/Night shift in AVA Record.
@@ -43,7 +43,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.6.1';
+  const VERSION = '3.6.2';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -78,8 +78,8 @@
   const SHIFT_LOG_KEY = 'shiftActivity';
   const SHIFT_SYNC_KEY = 'shiftSync';
   const SHIFT_SYNC_MS = 60 * 1000;
-  // ~2 render cycles (~4s) after an andon leaves the Observer board.
-  const CLEAR_AFTER_MISS = 2;
+  // First Observer scrape that no longer shows the andon → cleared.
+  const CLEAR_AFTER_MISS = 1;
   const isAVA = /ava\.robotics/.test(location.host);
   const now = () => Date.now();
   const strip0 = (x) => String(x).replace(/^0+(?=\d)/, '');
@@ -2012,7 +2012,7 @@
         const store = loadShiftStore();
         return shiftEpisodeStats(store[shift.id]);
       })(),
-      tip: 'Clears write cleared_at after ~4s off the board, then sync to SharePoint. Check shiftEpisodes.closed / sampleClosed in debug.',
+      tip: 'Clears write cleared_at as soon as the andon falls off Observer, then sync to SharePoint.',
     };
   }
 
