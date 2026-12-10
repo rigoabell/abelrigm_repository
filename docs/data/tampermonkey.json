@@ -136,8 +136,8 @@
     "name": "MEM3 AVA Andon Dashboard (abelrigm)",
     "category": "Control Tower",
     "summary": "AVA Observer andon board in the empty layout column, with who/what/when from Control Tower.",
-    "detail": "Fills the empty Observer column (the div.col that is only &nbsp;) with active andons: who, what, when, station, open time. Control Tower Assignments builds the station-to-associate map from Station L-SS labels. Keep both tabs open. Copy debug is on the board. Disable the older Matcher script.",
-    "version": "3.1.0",
+    "detail": "Fills the empty Observer column (the div.col that is only &nbsp;) with active andons: who, what, when, station, open time. Control Tower Assignments builds the station-to-associate map from board login anchors (same as the productivity panel). Keep both tabs open. Copy debug and Copy install link are on the board. Installed copies check the raw main file every 5 minutes and prompt when a newer version is published, same pattern as the Productivity Panel. Disable the older Matcher script.",
+    "version": "3.2.0",
     "runsOn": "prod-na.ava.robotics.amazon.dev, beta.control-tower.meta.amazon.dev, control-tower.meta.amazon.dev",
     "file": "downloads/mem3-ava-andon-dashboard.txt",
     "downloadName": "MEM3 AVA Andon Dashboard (abelrigm).txt"
