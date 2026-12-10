@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.0
+// @version      3.4.1
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  One-screen AVA Observer andon analytics (graphs + Line Odd/Even) with name/login from Control Tower. Sized for 150% display scale. No scroll.
+// @description  One-screen AVA Observer andon analytics (Odd/Even line chart + grid) with name/login from Control Tower. Taller panel, no age mix. Sized for 150% scale.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -35,13 +35,13 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.0';
+  const VERSION = '3.4.1';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
   const CRET_LINES = [1, 2, 3, 4];
-  // Fit one screen at ~150% OS/browser scale (effective CSS viewport is smaller).
-  const DASH_H = 'min(58vh, 420px)';
-  const CHIP_PER_SIDE = 2;
+  // ~2x the previous panel height; still no internal scroll at ~150% scale.
+  const DASH_H = 'min(116vh, 840px)';
+  const CHIP_PER_SIDE = 4;
   const SCRIPT_UPDATE_URL =
     'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js';
   const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
@@ -924,26 +924,9 @@
     });
   }
 
-  function ageBuckets(enriched) {
-    const b = [
-      { key: '<5m', n: 0, color: '#4a9eda' },
-      { key: '5–10', n: 0, color: '#e6c200' },
-      { key: '10–15', n: 0, color: '#ff9900' },
-      { key: '15m+', n: 0, color: '#ff4444' },
-    ];
-    for (let i = 0; i < enriched.length; i++) {
-      const m = enriched[i].openMs / 6e4;
-      if (m < 5) b[0].n++;
-      else if (m < 10) b[1].n++;
-      else if (m < 15) b[2].n++;
-      else b[3].n++;
-    }
-    return b;
-  }
-
   function svgGroupedBars(stats) {
-    const W = 320;
-    const H = 110;
+    const W = 480;
+    const H = 180;
     const padL = 22;
     const padB = 18;
     const padT = 8;
@@ -1043,101 +1026,10 @@
       W +
       ' ' +
       H +
-      '" width="100%" height="110" preserveAspectRatio="xMidYMid meet" style="display:block">' +
+      '" width="100%" height="180" preserveAspectRatio="xMidYMid meet" style="display:block">' +
       grid +
       bars +
       labels +
-      '</svg>'
-    );
-  }
-
-  function svgAgeDonut(buckets, total) {
-    const S = 110;
-    const cx = 55;
-    const cy = 52;
-    const r = 34;
-    const stroke = 14;
-    const circ = 2 * Math.PI * r;
-    let offset = 0;
-    let arcs = '';
-    if (!total) {
-      arcs =
-        '<circle cx="' +
-        cx +
-        '" cy="' +
-        cy +
-        '" r="' +
-        r +
-        '" fill="none" stroke="#2c3a4f" stroke-width="' +
-        stroke +
-        '"/>';
-    } else {
-      for (let i = 0; i < buckets.length; i++) {
-        const b = buckets[i];
-        if (!b.n) continue;
-        const len = (b.n / total) * circ;
-        arcs +=
-          '<circle cx="' +
-          cx +
-          '" cy="' +
-          cy +
-          '" r="' +
-          r +
-          '" fill="none" stroke="' +
-          b.color +
-          '" stroke-width="' +
-          stroke +
-          '" stroke-dasharray="' +
-          len +
-          ' ' +
-          (circ - len) +
-          '" stroke-dashoffset="' +
-          -offset +
-          '" transform="rotate(-90 ' +
-          cx +
-          ' ' +
-          cy +
-          ')"/>';
-        offset += len;
-      }
-    }
-    let legend = '';
-    let lx = 8;
-    for (let i = 0; i < buckets.length; i++) {
-      const b = buckets[i];
-      legend +=
-        '<rect x="' +
-        lx +
-        '" y="100" width="7" height="7" fill="' +
-        b.color +
-        '" rx="1"/>' +
-        '<text x="' +
-        (lx + 9) +
-        '" y="107" fill="#9ab" font-size="8">' +
-        b.key +
-        ' ' +
-        b.n +
-        '</text>';
-      lx += 42;
-    }
-    return (
-      '<svg viewBox="0 0 ' +
-      S +
-      ' 112" width="100%" height="110" preserveAspectRatio="xMidYMid meet" style="display:block">' +
-      arcs +
-      '<text x="' +
-      cx +
-      '" y="' +
-      (cy - 2) +
-      '" text-anchor="middle" fill="#fff" font-size="18" font-weight="800">' +
-      total +
-      '</text>' +
-      '<text x="' +
-      cx +
-      '" y="' +
-      (cy + 12) +
-      '" text-anchor="middle" fill="#9ab" font-size="9">active</text>' +
-      legend +
       '</svg>'
     );
   }
@@ -1185,24 +1077,18 @@
 
   function lineBoard(enriched) {
     const stats = lineStats(enriched);
-    const buckets = ageBuckets(enriched);
     const other = enriched.filter(function (r) {
       return !r.cret || CRET_LINES.indexOf(r.line) === -1;
     });
 
     let html =
-      '<div style="display:grid;grid-template-columns:1.35fr 0.9fr;gap:6px;flex:0 0 auto">' +
-      '<div style="background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:4px 6px 2px">' +
+      '<div style="flex:0 0 auto;background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:4px 6px 2px">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0">' +
       '<span style="font-weight:800;color:#ff9900;font-size:10px">COUNT BY LINE · ODD / EVEN</span>' +
       '<span style="color:#9ab;font-size:9px"><span style="color:#4a9eda">■</span> Odd &nbsp;<span style="color:#ff9900">■</span> Even</span>' +
       '</div>' +
       svgGroupedBars(stats) +
-      '</div>' +
-      '<div style="background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:4px 4px 0">' +
-      '<div style="font-weight:800;color:#ff9900;font-size:10px;padding-left:4px">AGE MIX</div>' +
-      svgAgeDonut(buckets, enriched.length) +
-      '</div></div>';
+      '</div>';
 
     html +=
       '<div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:5px;flex:1;min-height:0;overflow:hidden">';
