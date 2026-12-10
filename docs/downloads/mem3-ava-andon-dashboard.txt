@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name         MEM3 AVA Andon
+// @name         MEM3 Andon Tracker
 // @namespace    mem3-andon-tracker
 // @version      1.0.0
-// @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon.user.js
-// @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon.user.js
-// @description  AVA Observer andon board with CT associate matching, Day/Night SharePoint shift records, and a single master writer.
+// @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-andon-tracker.user.js
+// @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-andon-tracker.user.js
+// @description  Tracks AVA andons with CT who/station matching, Odd/Even live board, and master-written Day/Night SharePoint shift logs.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -47,7 +47,7 @@
   'use strict';
 
   const VERSION = '1.0.0';
-  const SCRIPT_LABEL = 'MEM3 AVA Andon';
+  const SCRIPT_LABEL = 'MEM3 Andon Tracker';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
   const PERSON_NAME_FIND = /[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*/;
@@ -68,7 +68,7 @@
     return String(line) + (side === 'Odd' ? 'O' : 'E');
   }
   const SCRIPT_UPDATE_URL =
-    'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon.user.js';
+    'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-andon-tracker.user.js';
   const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
   const UPDATE_PROMPT_ID = 'mem3-andon-update-prompt';
   let promptedUpdateVer = '';
@@ -1189,7 +1189,7 @@
         const src = r.responseText || '';
         if (r.status < 200 || r.status >= 400) return;
         if (src.indexOf('==UserScript==') === -1) return;
-        if (src.indexOf('MEM3 AVA Andon') === -1) return;
+        if (src.indexOf('MEM3 Andon Tracker') === -1 && src.indexOf('MEM3 AVA Andon') === -1) return;
         const m = /@version\s+(\S+)/.exec(src);
         if (!m) return;
         const remote = m[1];
