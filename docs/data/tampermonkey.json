@@ -137,7 +137,7 @@
     "category": "Control Tower",
     "summary": "AVA Odd/Even andon dashboard with CT names and one SharePoint CSV per Day/Night shift.",
     "detail": "Fills the empty Observer column with Odd/Even analytics and an Oldest feed. Control Tower Assignments supplies station→associate. Activity is written to OneDrive AVA Record as one CSV per shift (Day 6am–5:59pm, Night 6pm–5:59am Chicago). Save shift / SP status on the AVA panel. Update checks poll raw main every 5 minutes.",
-    "version": "3.6.2",
+    "version": "3.6.3",
     "runsOn": "prod-na.ava.robotics.amazon.dev, beta.control-tower.meta.amazon.dev, control-tower.meta.amazon.dev",
     "file": "downloads/mem3-ava-andon-dashboard.txt",
     "downloadName": "MEM3 AVA Andon Dashboard (abelrigm).txt"

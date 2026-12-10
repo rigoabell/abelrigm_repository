@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.6.2
+// @version      3.6.3
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  AVA andon Odd/Even dashboard with CT names and one SharePoint CSV per Day/Night shift in AVA Record.
@@ -43,7 +43,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.6.2';
+  const VERSION = '3.6.3';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -2076,6 +2076,7 @@
         : '') +
       '<button type="button" id="mem3-andon-copy" style="margin-left:auto;cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Debug</button>' +
       '<button type="button" id="mem3-andon-save-shift" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Save shift</button>' +
+      '<button type="button" id="mem3-andon-open-folder" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Open folder</button>' +
       '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Copy install link</button>' +
       '</div>';
 
@@ -2142,6 +2143,16 @@
             share.textContent = 'Copy install link';
           }, 1200);
         });
+      };
+    }
+    const openFolder = host.querySelector('#mem3-andon-open-folder');
+    if (openFolder) {
+      openFolder.onclick = function () {
+        try {
+          GM_openInTab(SP_FOLDER_URL, { active: true });
+        } catch (e) {
+          window.open(SP_FOLDER_URL, '_blank');
+        }
       };
     }
     const saveShift = host.querySelector('#mem3-andon-save-shift');
