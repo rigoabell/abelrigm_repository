@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 Andon Tracker
 // @namespace    mem3-andon-tracker
-// @version      1.0.0
+// @version      1.0.1
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-andon-tracker.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-andon-tracker.user.js
 // @description  Tracks AVA andons with CT who/station matching, Odd/Even live board, and master-written Day/Night SharePoint shift logs.
@@ -46,7 +46,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.0.1';
   const SCRIPT_LABEL = 'MEM3 Andon Tracker';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -2297,24 +2297,56 @@
     const syncColor = !weAreMaster ? '#9ab' : !sync.at ? '#9ab' : sync.ok ? '#8f8' : '#f66';
     const masterColor = weAreMaster ? '#8f8' : '#ffcc80';
 
+    const btnCss =
+      'cursor:pointer;background:#111;color:#ff9900;border:1px solid #664400;border-radius:3px;padding:2px 7px;font-size:10px;line-height:1.2;white-space:nowrap';
+    const metaSep =
+      '<span style="color:#456;font-size:10px;user-select:none">·</span>';
+
     let body =
-      '<div style="display:flex;gap:6px;align-items:center;flex:0 0 auto;min-height:0;flex-wrap:nowrap">' +
+      '<div style="flex:0 0 auto;display:flex;flex-direction:column;gap:3px;min-height:0">' +
+      '<div style="display:flex;gap:8px;align-items:center;min-height:0;flex-wrap:nowrap">' +
+      '<div style="display:flex;flex-direction:column;gap:0;min-width:0;line-height:1.15">' +
       '<b style="color:#ff9900;font-size:12px;white-space:nowrap">Andon · Odd/Even</b>' +
-      '<span style="color:#9ab;font-size:10px">v' +
+      '<span style="color:#7a8a9a;font-size:9px;white-space:nowrap">developed by abelrigm · v' +
       VERSION +
       '</span>' +
-      '<span style="font-size:10px;white-space:nowrap">' +
+      '</div>' +
+      '<div style="margin-left:auto;display:flex;gap:4px;align-items:center;flex:0 0 auto">' +
+      '<button type="button" id="mem3-andon-copy" style="' +
+      btnCss +
+      '">Debug</button>' +
+      '<button type="button" id="mem3-andon-become-master" style="' +
+      btnCss +
+      '" title="Only the master writes SharePoint AVA Record (password MEM3)">' +
+      (weAreMaster ? 'Reclaim' : 'Master') +
+      '</button>' +
+      '<button type="button" id="mem3-andon-save-shift" style="' +
+      btnCss +
+      '"' +
+      (weAreMaster ? '' : ' title="Become master to save"') +
+      '>Save</button>' +
+      '<button type="button" id="mem3-andon-open-folder" style="' +
+      btnCss +
+      '" title="Open AVA Record folder">Folder</button>' +
+      '<button type="button" id="mem3-andon-share" style="' +
+      btnCss +
+      '" title="Copy install / update URL">Install</button>' +
+      '</div></div>' +
+      '<div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;min-width:0;overflow:hidden;color:#c8d0d8;font-size:10px">' +
+      '<span style="white-space:nowrap">' +
       rows.length +
-      ' · ' +
+      ' open · ' +
       matched +
       ' matched · ' +
       named +
       ' named</span>' +
+      metaSep +
       '<span style="color:' +
       masterColor +
-      ';font-size:10px;white-space:nowrap" title="Only the master writes SharePoint AVA Record">' +
+      ';white-space:nowrap" title="Only the master writes SharePoint AVA Record">' +
       escHtml(masterStatusLabel()) +
       '</span>' +
+      metaSep +
       '<a href="' +
       SP_FOLDER_URL +
       '" target="_blank" title="' +
@@ -2322,44 +2354,36 @@
       (sync.error ? ' · ' + sync.error : '') +
       '" style="color:' +
       syncColor +
-      ';font-size:10px;text-decoration:none;white-space:nowrap">' +
+      ';text-decoration:none;white-space:nowrap">' +
       escHtml(shiftSyncLabel()) +
       '</a>' +
       (oldest
-        ? '<span style="color:#f90;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">oldest ' +
+        ? metaSep +
+          '<span style="color:#f90;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">oldest ' +
           fmtOpen(oldest.openMs).replace(/ (\d+)s/, '') +
           ' ' +
           escHtml(oldest.label) +
           '</span>'
         : '') +
-      '<button type="button" id="mem3-andon-copy" style="margin-left:auto;cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Debug</button>' +
-      '<button type="button" id="mem3-andon-become-master" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">' +
-      (weAreMaster ? 'Reclaim master' : 'Become master') +
-      '</button>' +
-      '<button type="button" id="mem3-andon-save-shift" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px"' +
-      (weAreMaster ? '' : ' title="Become master to save"') +
-      '>Save shift</button>' +
-      '<button type="button" id="mem3-andon-open-folder" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Open folder</button>' +
-      '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Copy install link</button>' +
-      '</div>';
+      '</div></div>';
 
     if (!/\/observer/i.test(location.pathname)) {
       body +=
-        '<div style="flex:0 0 auto;background:#665200;padding:3px 6px;font-size:10px">Open AVA <b>Observer</b> for live andons.</div>';
+        '<div style="flex:0 0 auto;color:#d8c070;padding:1px 2px;font-size:10px">Open AVA <b>Observer</b> for live andons.</div>';
     }
     if (!Object.keys(roster.byCode || {}).length) {
       body +=
-        '<div style="flex:0 0 auto;background:#a33;padding:3px 6px;font-size:10px"><b>No CT roster</b> — open <a href="' +
+        '<div style="flex:0 0 auto;color:#f0a0a0;padding:1px 2px;font-size:10px">No CT roster — open <a href="' +
         CT_URL +
-        '" target="_blank" style="color:#fff">Assignments</a>.</div>';
+        '" target="_blank" style="color:#ffcc80">Assignments</a>.</div>';
     } else if (stale) {
       body +=
-        '<div style="flex:0 0 auto;background:#a33;padding:3px 6px;font-size:10px">CT roster stale — keep <a href="' +
+        '<div style="flex:0 0 auto;color:#f0a0a0;padding:1px 2px;font-size:10px">CT roster stale — keep <a href="' +
         CT_URL +
-        '" target="_blank" style="color:#fff">Assignments</a> open.</div>';
+        '" target="_blank" style="color:#ffcc80">Assignments</a> open.</div>';
     } else if (matched && !named) {
       body +=
-        '<div style="flex:0 0 auto;background:#665200;padding:3px 6px;font-size:10px">Logins matched, but <b>0 names</b> — on CT Assignments click the green ✓ (copies debug + reloads names).</div>';
+        '<div style="flex:0 0 auto;color:#d8c070;padding:1px 2px;font-size:10px">Logins matched, but 0 names — on CT Assignments click the green ✓.</div>';
     }
 
     if (!rows.length) {
@@ -2403,7 +2427,7 @@
         copyText(SCRIPT_UPDATE_URL).then(function () {
           share.textContent = 'Copied';
           setTimeout(function () {
-            share.textContent = 'Copy install link';
+            share.textContent = 'Install';
           }, 1200);
         });
       };
@@ -2422,10 +2446,10 @@
     if (become) {
       become.onclick = function () {
         become.disabled = true;
-        become.textContent = 'Claiming…';
+        become.textContent = '…';
         becomeMaster().then(function (res) {
           if (res && res.cancelled) {
-            become.textContent = weAreMaster ? 'Reclaim master' : 'Become master';
+            become.textContent = weAreMaster ? 'Reclaim' : 'Master';
             become.disabled = false;
             return;
           }
@@ -2436,7 +2460,7 @@
             }, 1000);
             return;
           }
-          become.textContent = 'Master';
+          become.textContent = 'You';
           setTimeout(function () {
             render();
           }, 800);
@@ -2447,14 +2471,14 @@
     if (saveShift) {
       saveShift.onclick = function () {
         if (!weAreMaster) {
-          window.alert('Only the master can write SharePoint. Click Become master (password MEM3).');
+          window.alert('Only the master can write SharePoint. Click Master (password MEM3).');
           return;
         }
-        saveShift.textContent = 'Saving…';
+        saveShift.textContent = '…';
         syncShiftToSharePoint(true).then(function (info) {
           saveShift.textContent = info && info.ok ? 'Saved' : 'Fail';
           setTimeout(function () {
-            saveShift.textContent = 'Save shift';
+            saveShift.textContent = 'Save';
             render();
           }, 1200);
         });
