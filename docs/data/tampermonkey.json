@@ -132,15 +132,15 @@
     "downloadName": "MEM3 Control Tower - PS Board (abelrigm).txt"
   },
   {
-    "id": "mem3-ava-andon-dashboard",
-    "name": "MEM3 AVA Andon Dashboard (abelrigm)",
+    "id": "mem3-ava-andon",
+    "name": "MEM3 AVA Andon (abelrigm)",
     "category": "Control Tower",
-    "summary": "AVA Odd/Even andon dashboard with one SharePoint writer (master) per shift CSV.",
-    "detail": "Observer dashboard with CT name/login matching. Only the master (password MEM3) writes Day/Night CSVs into OneDrive AVA Record; Become master takes over the previous writer. Viewers still see the live board. Update checks poll raw main every 5 minutes.",
-    "version": "3.7.0",
+    "summary": "AVA Observer andon board with CT matching and one master SharePoint shift writer.",
+    "detail": "Fills the empty Observer column with Odd/Even analytics and an Oldest feed. Control Tower Assignments supplies station→associate. Only the master (password MEM3) writes Day/Night CSVs into OneDrive AVA Record; Become master takes over the previous writer. Viewers still see the live board. Update checks poll raw main every 5 minutes.",
+    "version": "1.0.0",
     "runsOn": "prod-na.ava.robotics.amazon.dev, beta.control-tower.meta.amazon.dev, control-tower.meta.amazon.dev",
-    "file": "downloads/mem3-ava-andon-dashboard.txt",
-    "downloadName": "MEM3 AVA Andon Dashboard (abelrigm).txt"
+    "file": "downloads/mem3-ava-andon.txt",
+    "downloadName": "MEM3 AVA Andon (abelrigm).txt"
   },
   {
     "id": "fc-menu-secure-login-helper",
