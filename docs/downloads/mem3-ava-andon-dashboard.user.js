@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.6.3
+// @version      3.7.0
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  AVA andon Odd/Even dashboard with CT names and one SharePoint CSV per Day/Night shift in AVA Record.
+// @description  AVA andon dashboard with CT names, shift CSV logging, and a single SharePoint writer (master) for AVA Record.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -38,12 +38,15 @@
   Shift activity is saved to OneDrive folder AVA Record (one CSV per shift):
     Day  = 6:00am–5:59pm America/Chicago
     Night = 6:00pm–5:59am America/Chicago
+
+  Only the SharePoint "master" writes those CSVs. Become master with password MEM3
+  (takes over the previous master). Everyone else can still view the dashboard.
 */
 
 (function () {
   'use strict';
 
-  const VERSION = '3.6.3';
+  const VERSION = '3.7.0';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -80,6 +83,11 @@
   const SHIFT_SYNC_MS = 60 * 1000;
   // First Observer scrape that no longer shows the andon → cleared.
   const CLEAR_AFTER_MISS = 1;
+  const MASTER_PASSWORD = 'MEM3';
+  const MASTER_FILE = '_andon_master.json';
+  const MASTER_SESSION_KEY = 'andonMasterSession';
+  const MASTER_HEARTBEAT_MS = 30 * 1000;
+  const MASTER_STALE_MS = 3 * 60 * 1000;
   const isAVA = /ava\.robotics/.test(location.host);
   const now = () => Date.now();
   const strip0 = (x) => String(x).replace(/^0+(?=\d)/, '');
@@ -87,6 +95,10 @@
   let spDigestExp = 0;
   let shiftSyncInFlight = false;
   let lastShiftSyncAt = 0;
+  let lastMasterHeartbeatAt = 0;
+  let lastMasterPollAt = 0;
+  let weAreMaster = false;
+  let remoteMaster = null; // { sessionId, alias, heartbeatAt, claimedAt }
 
   function stationCodes(text) {
     const found = String(text || '').match(/\d+\s*[-–]\s*\d+/g) || [];
@@ -612,7 +624,7 @@
     });
   }
 
-  function spWriteShiftCsv(fileName, csvText) {
+  function spWriteTextFile(fileName, text, contentType) {
     return spEnsureFolder()
       .then(function () {
         return spGetDigest();
@@ -629,10 +641,10 @@
           method: 'POST',
           headers: {
             Accept: 'application/json;odata=nometadata',
-            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Type': contentType || 'text/plain; charset=utf-8',
             'X-RequestDigest': d,
           },
-          body: csvText,
+          body: text,
         });
       })
       .then(function (res) {
@@ -643,8 +655,230 @@
       });
   }
 
+  function spWriteShiftCsv(fileName, csvText) {
+    return spWriteTextFile(fileName, csvText, 'text/csv; charset=utf-8');
+  }
+
+  function spReadTextFile(fileName) {
+    const path = SP_FOLDER + '/' + fileName;
+    return gmReq(
+      SP_SITE + '/_api/web/GetFileByServerRelativeUrl(@p)/$value?@p=\'' + quoteSpPath(path) + '\'',
+      { headers: { Accept: 'text/plain' } }
+    ).then(function (res) {
+      if (res.status === 404) return null;
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(res.status + ' ' + String(res.responseText || res.statusText || '').slice(0, 160));
+      }
+      return res.responseText == null ? '' : String(res.responseText);
+    });
+  }
+
+  function newMasterSessionId() {
+    return (
+      'm' +
+      now().toString(36) +
+      '-' +
+      Math.random().toString(36).slice(2, 10) +
+      Math.random().toString(36).slice(2, 6)
+    );
+  }
+
+  function aliasFromSpLogin(login) {
+    const s = String(login || '');
+    const mail = s.match(/([a-z0-9._-]+)@/i);
+    if (mail) return mail[1].toLowerCase();
+    const tail = s.split('|').pop() || s;
+    return tail.replace(/[^a-z0-9._-]/gi, '').slice(0, 32) || 'operator';
+  }
+
+  function loadMasterSession() {
+    const raw = GM_getValue(MASTER_SESSION_KEY, null);
+    return raw && typeof raw === 'object' && raw.sessionId ? raw : null;
+  }
+
+  function saveMasterSession(session) {
+    GM_setValue(MASTER_SESSION_KEY, session || null);
+  }
+
+  function clearMasterSession() {
+    weAreMaster = false;
+    saveMasterSession(null);
+  }
+
+  function parseMasterPayload(text) {
+    if (!text) return null;
+    try {
+      const j = JSON.parse(text);
+      if (!j || !j.sessionId) return null;
+      return {
+        sessionId: String(j.sessionId),
+        alias: String(j.alias || 'unknown'),
+        claimedAt: Number(j.claimedAt) || 0,
+        heartbeatAt: Number(j.heartbeatAt) || Number(j.claimedAt) || 0,
+        version: String(j.version || ''),
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function fetchRemoteMaster() {
+    return spReadTextFile(MASTER_FILE)
+      .then(function (text) {
+        remoteMaster = parseMasterPayload(text);
+        return remoteMaster;
+      })
+      .catch(function () {
+        // Missing file or read error — treat as no master.
+        remoteMaster = null;
+        return null;
+      });
+  }
+
+  function writeMasterLock(session) {
+    const payload = {
+      sessionId: session.sessionId,
+      alias: session.alias,
+      claimedAt: session.claimedAt || now(),
+      heartbeatAt: now(),
+      version: VERSION,
+    };
+    return spWriteTextFile(MASTER_FILE, JSON.stringify(payload, null, 2), 'application/json; charset=utf-8').then(
+      function () {
+        return payload;
+      }
+    );
+  }
+
+  function resolveSpAlias() {
+    return spJson(
+      SP_SITE + '/_api/web/currentuser?$select=Title,LoginName,Email,UserPrincipalName'
+    )
+      .then(function (user) {
+        return aliasFromSpLogin(
+          (user && (user.UserPrincipalName || user.Email || user.LoginName)) || ''
+        );
+      })
+      .catch(function () {
+        return 'operator';
+      });
+  }
+
+  function applyMasterState(remote) {
+    remoteMaster = remote || null;
+    const local = loadMasterSession();
+    if (local && remote && remote.sessionId === local.sessionId) {
+      weAreMaster = true;
+      return true;
+    }
+    if (local && (!remote || remote.sessionId !== local.sessionId)) {
+      // Someone else took over (or lock gone) — demote quietly.
+      clearMasterSession();
+    }
+    weAreMaster = false;
+    return false;
+  }
+
+  function refreshMasterStatus(force) {
+    if (!isAVA) return Promise.resolve(false);
+    if (!force && lastMasterPollAt && now() - lastMasterPollAt < 8 * 1000) {
+      return Promise.resolve(weAreMaster);
+    }
+    lastMasterPollAt = now();
+    return fetchRemoteMaster()
+      .then(function (remote) {
+        const still = applyMasterState(remote);
+        if (!still) return false;
+        // Heartbeat so viewers see a live master and takeovers stay honest.
+        if (!lastMasterHeartbeatAt || now() - lastMasterHeartbeatAt >= MASTER_HEARTBEAT_MS) {
+          lastMasterHeartbeatAt = now();
+          const local = loadMasterSession();
+          if (!local) return false;
+          return writeMasterLock(local)
+            .then(function () {
+              return fetchRemoteMaster();
+            })
+            .then(function (again) {
+              return applyMasterState(again);
+            })
+            .catch(function () {
+              return still;
+            });
+        }
+        return still;
+      })
+      .catch(function () {
+        return weAreMaster;
+      });
+  }
+
+  function becomeMaster() {
+    const typed = window.prompt('Enter master password to write AVA Record for this shift:', '');
+    if (typed == null) return Promise.resolve({ ok: false, cancelled: true });
+    if (String(typed) !== MASTER_PASSWORD) {
+      window.alert('Wrong password.');
+      return Promise.resolve({ ok: false, error: 'bad password' });
+    }
+    return resolveSpAlias().then(function (alias) {
+      const session = {
+        sessionId: newMasterSessionId(),
+        alias: alias,
+        claimedAt: now(),
+      };
+      saveMasterSession(session);
+      return writeMasterLock(session)
+        .then(function () {
+          // Re-read to win races: only the last writer keeps master.
+          return fetchRemoteMaster();
+        })
+        .then(function (remote) {
+          if (!remote || remote.sessionId !== session.sessionId) {
+            clearMasterSession();
+            return {
+              ok: false,
+              error: 'Lost master race to ' + ((remote && remote.alias) || 'another user'),
+            };
+          }
+          applyMasterState(remote);
+          lastMasterHeartbeatAt = now();
+          lastShiftSyncAt = 0;
+          return syncShiftToSharePoint(true).then(function (info) {
+            return {
+              ok: true,
+              alias: session.alias,
+              sync: info,
+            };
+          });
+        });
+    });
+  }
+
+  function masterStatusLabel() {
+    if (weAreMaster) {
+      const local = loadMasterSession();
+      return 'Master: you' + (local && local.alias ? ' (' + local.alias + ')' : '');
+    }
+    if (remoteMaster && remoteMaster.alias) {
+      const age = remoteMaster.heartbeatAt ? now() - remoteMaster.heartbeatAt : 0;
+      const stale = age > MASTER_STALE_MS ? ' · stale' : '';
+      return 'Master: ' + remoteMaster.alias + stale;
+    }
+    return 'Viewer · no master';
+  }
+
   function syncShiftToSharePoint(force) {
     if (!isAVA) return Promise.resolve(null);
+    if (!weAreMaster) {
+      return Promise.resolve({
+        ok: false,
+        skipped: true,
+        error: 'Not master — become master to write SharePoint',
+        at: now(),
+        fileName: currentShift().fileName,
+        shiftId: currentShift().id,
+        count: 0,
+      });
+    }
     if (shiftSyncInFlight) return Promise.resolve(null);
     if (!force && lastShiftSyncAt && now() - lastShiftSyncAt < SHIFT_SYNC_MS) return Promise.resolve(null);
     const shift = currentShift();
@@ -653,8 +887,15 @@
     const count = Object.keys(bucket.episodes || {}).length;
     if (!count && !force) return Promise.resolve(null);
     shiftSyncInFlight = true;
-    const csv = shiftCsv(bucket);
-    return spWriteShiftCsv(shift.fileName, csv)
+    // Confirm we still own the lock before overwriting the shift CSV.
+    return fetchRemoteMaster()
+      .then(function (remote) {
+        if (!applyMasterState(remote)) {
+          throw new Error('No longer master — another writer took over');
+        }
+        const csv = shiftCsv(bucket);
+        return spWriteShiftCsv(shift.fileName, csv);
+      })
       .then(function () {
         lastShiftSyncAt = now();
         const info = {
@@ -664,6 +905,7 @@
           fileName: shift.fileName,
           shiftId: shift.id,
           count: count,
+          master: true,
         };
         saveShiftSync(info);
         shiftSyncInFlight = false;
@@ -678,6 +920,7 @@
           fileName: shift.fileName,
           shiftId: shift.id,
           count: count,
+          master: weAreMaster,
         };
         saveShiftSync(info);
         shiftSyncInFlight = false;
@@ -688,6 +931,7 @@
   function shiftSyncLabel() {
     const sync = loadShiftSync();
     const shift = currentShift();
+    if (!weAreMaster) return shift.name + ' · view';
     if (!sync.at) return shift.name + ' · SP…';
     if (sync.ok) return shift.name + ' · SP ✓';
     return shift.name + ' · SP !';
@@ -2012,7 +2256,13 @@
         const store = loadShiftStore();
         return shiftEpisodeStats(store[shift.id]);
       })(),
-      tip: 'Clears write cleared_at as soon as the andon falls off Observer, then sync to SharePoint.',
+      master: {
+        weAreMaster: weAreMaster,
+        local: loadMasterSession(),
+        remote: remoteMaster,
+        label: masterStatusLabel(),
+      },
+      tip: 'Only the master writes SharePoint. Become master with password MEM3 (takes over). Clears sync when master.',
     };
   }
 
@@ -2027,7 +2277,9 @@
     const stale = !roster.ts || now() - roster.ts > 15 * 60e3;
     const enriched = enrichRows(rows, roster);
     const shift = trackShiftActivity(enriched);
-    syncShiftToSharePoint(false);
+    refreshMasterStatus(false).then(function () {
+      if (weAreMaster) syncShiftToSharePoint(false);
+    });
     lastDebug = buildDebug(rows, roster);
 
     const matched = enriched.filter(function (r) {
@@ -2042,7 +2294,8 @@
         })
       : null;
     const sync = loadShiftSync();
-    const syncColor = !sync.at ? '#9ab' : sync.ok ? '#8f8' : '#f66';
+    const syncColor = !weAreMaster ? '#9ab' : !sync.at ? '#9ab' : sync.ok ? '#8f8' : '#f66';
+    const masterColor = weAreMaster ? '#8f8' : '#ffcc80';
 
     let body =
       '<div style="display:flex;gap:6px;align-items:center;flex:0 0 auto;min-height:0;flex-wrap:nowrap">' +
@@ -2057,6 +2310,11 @@
       ' matched · ' +
       named +
       ' named</span>' +
+      '<span style="color:' +
+      masterColor +
+      ';font-size:10px;white-space:nowrap" title="Only the master writes SharePoint AVA Record">' +
+      escHtml(masterStatusLabel()) +
+      '</span>' +
       '<a href="' +
       SP_FOLDER_URL +
       '" target="_blank" title="' +
@@ -2075,7 +2333,12 @@
           '</span>'
         : '') +
       '<button type="button" id="mem3-andon-copy" style="margin-left:auto;cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Debug</button>' +
-      '<button type="button" id="mem3-andon-save-shift" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Save shift</button>' +
+      '<button type="button" id="mem3-andon-become-master" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">' +
+      (weAreMaster ? 'Reclaim master' : 'Become master') +
+      '</button>' +
+      '<button type="button" id="mem3-andon-save-shift" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px"' +
+      (weAreMaster ? '' : ' title="Become master to save"') +
+      '>Save shift</button>' +
       '<button type="button" id="mem3-andon-open-folder" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Open folder</button>' +
       '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Copy install link</button>' +
       '</div>';
@@ -2155,9 +2418,38 @@
         }
       };
     }
+    const become = host.querySelector('#mem3-andon-become-master');
+    if (become) {
+      become.onclick = function () {
+        become.disabled = true;
+        become.textContent = 'Claiming…';
+        becomeMaster().then(function (res) {
+          if (res && res.cancelled) {
+            become.textContent = weAreMaster ? 'Reclaim master' : 'Become master';
+            become.disabled = false;
+            return;
+          }
+          if (!res || !res.ok) {
+            become.textContent = 'Fail';
+            setTimeout(function () {
+              render();
+            }, 1000);
+            return;
+          }
+          become.textContent = 'Master';
+          setTimeout(function () {
+            render();
+          }, 800);
+        });
+      };
+    }
     const saveShift = host.querySelector('#mem3-andon-save-shift');
     if (saveShift) {
       saveShift.onclick = function () {
+        if (!weAreMaster) {
+          window.alert('Only the master can write SharePoint. Click Become master (password MEM3).');
+          return;
+        }
         saveShift.textContent = 'Saving…';
         syncShiftToSharePoint(true).then(function (info) {
           saveShift.textContent = info && info.ok ? 'Saved' : 'Fail';
@@ -2173,9 +2465,12 @@
   }
 
   startSilentUpdates();
+  refreshMasterStatus(true);
   setInterval(render, 2000);
   setInterval(function () {
-    syncShiftToSharePoint(false);
+    refreshMasterStatus(true).then(function () {
+      if (weAreMaster) syncShiftToSharePoint(false);
+    });
   }, SHIFT_SYNC_MS);
   GM_addValueChangeListener('roster', function () {
     render();
