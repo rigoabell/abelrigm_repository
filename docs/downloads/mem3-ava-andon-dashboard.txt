@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.8
+// @version      3.4.9
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login/station from Control Tower. Sized for 150% scale.
@@ -38,7 +38,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.8';
+  const VERSION = '3.4.9';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -52,9 +52,11 @@
   }
   // ~10% taller than 3.4.2 (was min(75vh, 546px)).
   const DASH_H = 'min(83vh, 601px)';
-  const CHIP_PER_SIDE = 3;
   const OLDEST_SHOW = 8;
   const SIDE_GAP = '6px';
+  function sideCode(line, side) {
+    return String(line) + (side === 'Odd' ? 'O' : 'E');
+  }
   const SCRIPT_UPDATE_URL =
     'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js';
   const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
@@ -1221,8 +1223,8 @@
     const out = [];
     for (let i = 0; i < stats.length; i++) {
       const g = stats[i];
-      out.push({ key: 'L' + g.line + 'O', label: 'L' + g.line + ' Odd', n: g.odd.length, color: '#4a9eda', list: g.odd, line: g.line, side: 'Odd' });
-      out.push({ key: 'L' + g.line + 'E', label: 'L' + g.line + ' Even', n: g.even.length, color: '#ff9900', list: g.even, line: g.line, side: 'Even' });
+      out.push({ key: sideCode(g.line, 'Odd'), label: sideCode(g.line, 'Odd'), n: g.odd.length, color: '#4a9eda', list: g.odd, line: g.line, side: 'Odd' });
+      out.push({ key: sideCode(g.line, 'Even'), label: sideCode(g.line, 'Even'), n: g.even.length, color: '#ff9900', list: g.even, line: g.line, side: 'Even' });
     }
     return out;
   }
@@ -1276,9 +1278,8 @@
         cx +
         '" y="' +
         (H - 5) +
-        '" text-anchor="middle" fill="#9ab" font-size="8">L' +
-        s.line +
-        (s.side === 'Odd' ? 'O' : 'E') +
+        '" text-anchor="middle" fill="#9ab" font-size="8">' +
+        sideCode(s.line, s.side) +
         '</text>';
     }
     let grid = '';
@@ -1346,8 +1347,6 @@
     const sorted = list.slice().sort(function (a, b) {
       return b.openMs - a.openMs;
     });
-    const show = sorted.slice(0, CHIP_PER_SIDE);
-    const more = sorted.length - show.length;
     const hot = list.filter(function (r) {
       return r.openMs >= 10 * 6e4;
     }).length;
@@ -1355,22 +1354,21 @@
       '<div style="background:#1b2330;border:1px solid ' +
       (hot ? '#a33' : '#2c3a4f') +
       ';border-radius:6px;padding:5px 6px;min-height:0;overflow:hidden;display:flex;flex-direction:column">' +
-      '<div style="display:flex;align-items:baseline;gap:5px;margin-bottom:3px">' +
+      '<div style="flex:0 0 auto;display:flex;align-items:baseline;gap:5px;margin-bottom:3px">' +
       '<span style="font-weight:800;font-size:11px;color:' +
       color +
-      '">L' +
-      line +
-      ' ' +
-      side +
+      '">' +
+      sideCode(line, side) +
       '</span>' +
       '<span style="color:#9ab;font-size:10px">' +
       list.length +
       '</span>' +
       (hot ? '<span style="color:#f66;font-size:9px;margin-left:auto">' + hot + ' hot</span>' : '') +
       '</div>' +
-      '<div style="flex:1;min-height:0;overflow:hidden">' +
-      (show.length ? show.map(miniChip).join('') : '<div style="color:#456;font-size:10px;padding:6px 0;text-align:center">Clear</div>') +
-      (more > 0 ? '<div style="color:#9ab;font-size:9px">+' + more + ' more</div>' : '') +
+      '<div style="flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch">' +
+      (sorted.length
+        ? sorted.map(miniChip).join('')
+        : '<div style="color:#456;font-size:10px;padding:6px 0;text-align:center">Clear</div>') +
       '</div></div>'
     );
   }
