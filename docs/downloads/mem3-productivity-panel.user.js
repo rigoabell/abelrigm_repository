@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Productivity Panel
 // @namespace    https://mem3.amazon.local/
-// @version      1.12.21
+// @version      1.12.22
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @description  Shows each associate's Primary Grading rate, plus total work time and idle time from FCLM Time Details, for each side and the total.
@@ -39,7 +39,7 @@
 
     const WAREHOUSE = 'MEM3';
     const SCRIPT_LABEL = 'Productivity Panel';
-    const SCRIPT_VERSION = '1.12.21';
+    const SCRIPT_VERSION = '1.12.22';
     const SCRIPT_UPDATE_URL = 'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js';
     const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
     const UPDATE_PROMPT_ID = 'mem3-update-prompt';
@@ -9728,9 +9728,32 @@
         return changed;
     }
 
+    function shiftWindowEnd(id) {
+        const match = /^(\d{4})-(\d{2})-(\d{2})-(days|nights)$/.exec(String(id || ''));
+        if (!match) return 0;
+        const year = Number(match[1]);
+        const month = Number(match[2]) - 1;
+        const day = Number(match[3]);
+        if (match[4] === 'nights') return new Date(year, month, day + 1, 6, 0, 0, 0).getTime();
+        return new Date(year, month, day, 18, 0, 0, 0).getTime();
+    }
+
+    function shiftStillKept(id, now) {
+        const end = shiftWindowEnd(id);
+        if (!end) return true;
+        return end >= now.getTime() - LEAVING_KEEP_MS;
+    }
+
     function pruneLeaving(doc, now) {
         if (!doc) return doc;
         const cutoff = now.getTime() - LEAVING_KEEP_MS;
+        ['shifts', 'activity', 'runs'].forEach(function (bucket) {
+            const map = doc[bucket];
+            if (!map) return;
+            Object.keys(map).forEach(function (id) {
+                if (!shiftStillKept(id, now)) delete map[id];
+            });
+        });
         const shifts = doc.shifts || {};
         Object.keys(shifts).forEach(function (id) {
             const rows = shifts[id] || [];
@@ -10044,14 +10067,22 @@
     function writeSharedLeaving(doc, baseRev) {
         return shareRequest('PUT', { doc: doc, baseRev: baseRev }).then(function (res) {
             if (res && res.status === 409) return { conflict: true };
+            if (res && res.status === 413) return { tooBig: true };
             if (!res || res.status < 200 || res.status >= 300) throw new Error('shared list write');
             return { conflict: false };
         });
     }
 
-    function publishLeavingOnce(localDoc, attempt) {
+    function publishLeavingOnce(localDoc, attempt, dropHistory) {
         return readSharedLeaving().then(function (remote) {
-            const merged = mergeLeaving(mergeLeaving(localDoc, loadLeaving()), remote);
+            const now = new Date();
+            pruneLeaving(remote, now);
+            const local = pruneLeaving(mergeLeaving(localDoc, loadLeaving()), now);
+            const merged = pruneLeaving(mergeLeaving(local, remote), now);
+            if (dropHistory) {
+                merged.activity = {};
+                merged.runs = {};
+            }
             const base = remote.rev || 0;
             if (leavingBody(merged) === leavingBody(remote)) {
                 merged.rev = base;
@@ -10062,13 +10093,19 @@
             return writeSharedLeaving(merged, base).then(function (result) {
                 if (result.conflict) {
                     if (attempt >= 4) throw new Error('gist conflict');
-                    return publishLeavingOnce(localDoc, attempt + 1);
+                    return publishLeavingOnce(localDoc, attempt + 1, dropHistory);
+                }
+                if (result.tooBig) {
+                    if (dropHistory || attempt >= 4) throw new Error('shared list write');
+                    return publishLeavingOnce(merged, attempt + 1, true);
                 }
                 return readSharedLeaving().then(function (after) {
-                    const checked = mergeLeaving(merged, after);
+                    const seen = new Date();
+                    pruneLeaving(after, seen);
+                    const checked = pruneLeaving(mergeLeaving(merged, after), seen);
                     if (leavingBody(checked) !== leavingBody(after)) {
                         if (attempt >= 4) throw new Error('shared list write');
-                        return publishLeavingOnce(merged, attempt + 1);
+                        return publishLeavingOnce(merged, attempt + 1, dropHistory);
                     }
                     checked.rev = after.rev || merged.rev;
                     saveLeavingLocal(checked);

@@ -281,3 +281,39 @@ const keptNote = a.mergeNotes(
     { notes: [{ id: "n1", about: "brndbo", by: "abelrigm", text: "keep", status: "cleared", atMs: now.getTime(), clearedAtMs: now.getTime() + 1 }], rev: 1 }
 );
 assert.equal(keptNote.notes[0].status, "cleared");
+
+const oldShift = "2026-11-13-days";
+gist.rev = 5;
+gist.text = JSON.stringify({
+    shifts: {
+        [oldShift]: [{
+            id: "oldperson-01:00 PM",
+            login: "oldperson",
+            said: "01:00 PM",
+            saidMin: 780,
+            status: "said",
+            markedAt: "09:27 AM"
+        }]
+    },
+    activity: {
+        [oldShift]: [{ at: "09:27 AM", by: "abelrigm", text: "marked oldperson leaving at 01:00 PM" }]
+    },
+    runs: {},
+    rev: 5
+});
+const marker = boot({});
+const fresh = marker.loadLeaving();
+const addedNow = marker.addLeaving(fresh, "newperson", 15 * 60, "Station 1", now);
+assert.equal(addedNow.added, true);
+marker.saveLeaving(fresh);
+await finish(marker.whenLeavingShared());
+const stored = JSON.parse(gist.text);
+assert.equal(stored.shifts[oldShift], undefined);
+const keptShift = stored.shifts[marker.shiftId(now)] || [];
+assert.equal(keptShift.some((row) => row.login === "newperson" && row.status === "said"), true);
+assert.ok(gist.text.length < 100000);
+const reader = boot({});
+const readBack = await finish(reader.pullLeaving());
+const readRows = readBack.shifts[reader.shiftId(now)] || [];
+assert.equal(readRows.some((row) => row.login === "newperson" && row.status === "said"), true);
+assert.equal(readBack.shifts[oldShift], undefined);
