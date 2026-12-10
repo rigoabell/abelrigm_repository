@@ -137,7 +137,7 @@
     "category": "Control Tower",
     "summary": "One-screen AVA andon analytics with Odd/Even graphs, sized for 150% display scale.",
     "detail": "Fills the empty Observer column with a no-scroll dashboard: grouped Odd/Even bar chart by line and a 2×2 Line 1–4 grid with compact name/login chips. Taller panel (~2x). Built for ~150% OS/browser scale. Control Tower Assignments supplies station→associate name and login. Copy debug and install link included. Update checks poll raw main every 5 minutes.",
-    "version": "3.4.7",
+    "version": "3.4.8",
     "runsOn": "prod-na.ava.robotics.amazon.dev, beta.control-tower.meta.amazon.dev, control-tower.meta.amazon.dev",
     "file": "downloads/mem3-ava-andon-dashboard.txt",
     "downloadName": "MEM3 AVA Andon Dashboard (abelrigm).txt"

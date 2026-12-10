@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.7
+// @version      3.4.8
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login/station from Control Tower. Sized for 150% scale.
@@ -38,7 +38,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.7';
+  const VERSION = '3.4.8';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -1431,11 +1431,14 @@
       for (let i = 0; i < show.length; i++) {
         const r = show[i];
         const name = cleanPersonName(r.name);
+        const st = shortStation(r);
+        const place = (r.label ? r.label + ' · ' : '') + st;
+        const typ = shortType(r.type) || 'Andon';
         const who = name
           ? escHtml(name) +
-            '<div style="color:#9ab;font-size:9px;font-weight:600">' +
-            escHtml(r.login || '') +
-            '</div>'
+            (r.login
+              ? '<span style="color:#9ab;font-weight:600"> · ' + escHtml(r.login) + '</span>'
+              : '')
           : '<span style="color:#ffcc80">' + escHtml(r.login || 'UNASSIGNED') + '</span>';
         rowsHtml +=
           '<div style="background:' +
@@ -1444,19 +1447,17 @@
           r.tier.border +
           ';border-radius:5px;padding:5px 6px;margin:0 0 5px 0">' +
           '<div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start">' +
-          '<div style="min-width:0;flex:1;font-weight:800;font-size:11px;line-height:1.2">' +
-          who +
+          '<div style="min-width:0;flex:1;font-weight:800;font-size:12px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+          escHtml(place) +
           '</div>' +
           '<div style="flex-shrink:0;font-weight:800;font-size:11px;white-space:nowrap">' +
           fmtOpen(r.openMs).replace(/ (\d+)s/, '') +
           '</div></div>' +
-          '<div style="margin-top:3px;font-size:10px;font-weight:700;color:#ffe0b0">' +
-          escHtml(shortType(r.type)) +
+          '<div style="margin-top:3px;font-size:11px;font-weight:800;color:#ffe0b0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+          escHtml(typ) +
           '</div>' +
-          '<div style="margin-top:2px;font-size:9px;color:#9ab">' +
-          escHtml(r.label || '') +
-          ' · ' +
-          escHtml(cleanStationText(r.station || '')) +
+          '<div style="margin-top:2px;font-size:9px;font-weight:600;color:#9ab;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+          who +
           '</div></div>';
       }
     }
@@ -1465,7 +1466,7 @@
       '<div style="height:100%;min-height:0;display:flex;flex-direction:column;background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:6px;overflow:hidden">' +
       '<div style="flex:0 0 auto;display:flex;align-items:baseline;gap:6px;margin-bottom:6px">' +
       '<span style="font-weight:800;color:#ff9900;font-size:11px">OLDEST</span>' +
-      '<span style="color:#9ab;font-size:9px">name · login · station</span>' +
+      '<span style="color:#9ab;font-size:9px">station · issue · name</span>' +
       (more > 0 ? '<span style="margin-left:auto;color:#678;font-size:9px">+' + more + '</span>' : '') +
       '</div>' +
       '<div style="flex:1;min-height:0;overflow:hidden">' +
