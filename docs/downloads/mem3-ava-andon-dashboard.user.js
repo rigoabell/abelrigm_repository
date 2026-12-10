@@ -1,14 +1,16 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.1.0
+// @version      3.1.1
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  AVA Observer andon board in the empty layout column, with who/what/when from Control Tower. Keep CT Assignments open. Copy debug included.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
+// @match        https://beta.control-tower.meta.amazon.dev/MEM3/assignments*
 // @match        https://control-tower.meta.amazon.dev/MEM3/*
+// @match        https://control-tower.meta.amazon.dev/MEM3/assignments*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
@@ -17,7 +19,7 @@
 // ==/UserScript==
 
 /*
-  Keep Control Tower → MEM3 → Assignments open in another tab.
+  Keep Control Tower → MEM3 → Assignments open in another tab (same browser profile).
   Disable the older "MEM3 AVA Andon ↔ Control Tower Matcher".
 
   AVA mounts into the empty Observer column:
@@ -27,7 +29,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.1.0';
+  const VERSION = '3.1.1';
   const TZ = 'America/Chicago';
   const CT_URL = 'https://beta.control-tower.meta.amazon.dev/MEM3/assignments';
   const isAVA = /ava\.robotics/.test(location.host);
@@ -65,11 +67,22 @@
   }
 
   function looksLikeLogin(text) {
+    // Same rule as Productivity Panel for CT board anchors, plus badge numbers.
     const s = String(text || '').trim();
-    if (isBlankLogin(s) || s.length < 3 || s.length > 40) return false;
-    if (/^\d{6,}$/.test(s)) return true;
-    if (/^[a-z][a-z0-9._-]{2,}$/i.test(s) && !/\s/.test(s)) return true;
+    if (isBlankLogin(s)) return false;
+    if (/^[a-z][a-z0-9._-]{2,31}$/i.test(s)) return true;
+    if (/^\d{6,12}$/.test(s)) return true;
     return false;
+  }
+
+  function cleanStationText(text) {
+    let station = String(text || '').replace(/\s+/g, ' ').trim();
+    station = station.replace(/\s+No UPH for\b.*$/i, '');
+    station = station.replace(/\s+\d+(?:\.\d+)?\s+UPH\b.*$/i, '');
+    station = station.replace(/\s+\d+(?:\.\d+)?%\s+IDLE\b.*$/i, '');
+    station = station.replace(/\s+[—–-]\s+IDLE\b.*$/i, '');
+    station = station.replace(/\s+IDLE NOW\b.*$/i, '');
+    return station.replace(/\s+/g, ' ').replace(/\s*\|\s*$/, '').trim();
   }
 
   function fmtWhen(t) {
@@ -159,67 +172,181 @@
 
   /* ========== CONTROL TOWER: build station → AA map ========== */
   if (!isAVA) {
+    let lastScrape = {
+      anchors: 0,
+      withStation: 0,
+      codes: 0,
+      sampleRows: [],
+      path: location.pathname,
+    };
+
+    function addCodes(byCode, login, name, stationText) {
+      if (isBlankLogin(login)) return 0;
+      const codes = stationCodes(stationText);
+      if (!codes.length) return 0;
+      const person = {
+        login: String(login).trim(),
+        name: String(name || '').replace(/\s*Status\b.*$/i, '').trim(),
+        station: String(stationText || '').slice(0, 200),
+      };
+      for (let i = 0; i < codes.length; i++) byCode[codes[i]] = person;
+      return codes.length;
+    }
+
+    function stationFromRow(anchor, login) {
+      const tr = anchor && anchor.closest ? anchor.closest('tr') : null;
+      let station = tr ? String(tr.innerText || tr.textContent || '') : '';
+      station = station.replace(/\s+/g, ' ').trim();
+      if (login && station) {
+        const idx = station.toLowerCase().lastIndexOf(String(login).toLowerCase());
+        if (idx !== -1) station = station.slice(0, idx) + station.slice(idx + login.length);
+        station = cleanStationText(station);
+      }
+      return station;
+    }
+
+    function boardAnchors() {
+      const out = [];
+      const seen = Object.create(null);
+      const tables = document.querySelectorAll('table');
+      for (let t = 0; t < tables.length; t++) {
+        const anchors = tables[t].querySelectorAll(
+          'tbody a[role="button"], tbody a[mdn-link], tbody a'
+        );
+        for (let a = 0; a < anchors.length; a++) {
+          const anchor = anchors[a];
+          const login = (anchor.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!looksLikeLogin(login)) continue;
+          if (seen[login.toLowerCase() + '|' + (anchor.closest('tr') && anchor.closest('tr').rowIndex)]) continue;
+          seen[login.toLowerCase() + '|' + (anchor.closest('tr') ? anchor.closest('tr').rowIndex : a)] = true;
+          out.push(anchor);
+        }
+      }
+      // Fallback if CT markup is not table-based
+      if (!out.length) {
+        const all = document.querySelectorAll('a[role="button"], a[mdn-link], a');
+        for (let i = 0; i < all.length; i++) {
+          const login = (all[i].textContent || '').replace(/\s+/g, ' ').trim();
+          if (!looksLikeLogin(login)) continue;
+          out.push(all[i]);
+        }
+      }
+      return out;
+    }
+
     function scrapeRoster() {
       const byCode = Object.create(null);
-      const links = document.querySelectorAll('a');
-      for (let i = 0; i < links.length; i++) {
-        const a = links[i];
-        const login = (a.textContent || '').replace(/\s+/g, ' ').trim();
-        if (!looksLikeLogin(login)) continue;
+      const anchors = boardAnchors();
+      const sampleRows = [];
+      let withStation = 0;
 
-        let el = a.parentElement;
-        let picked = null;
-        for (let depth = 0; depth < 7 && el; depth++) {
-          const text = (el.innerText || '').replace(/\s+/g, ' ').trim();
-          if (text.length > 600) {
-            el = el.parentElement;
-            continue;
-          }
-          const codes = stationCodes(text);
-          if (codes.length >= 1 && codes.length <= 4) {
-            picked = { codes: codes, text: text };
-            if (/station\s+\d/i.test(text) || codes.length <= 2) break;
-          }
-          el = el.parentElement;
-        }
-        if (!picked) continue;
-
-        let name = '';
-        const block = a.parentElement;
-        if (block) {
-          const raw = (block.innerText || '').replace(/\s+/g, ' ').trim();
-          const without = raw.replace(login, '').replace(/\s+/g, ' ').trim();
-          if (without && without.length < 80 && !/station/i.test(without)) name = without;
-        }
-
-        for (let c = 0; c < picked.codes.length; c++) {
-          byCode[picked.codes[c]] = {
+      for (let i = 0; i < anchors.length; i++) {
+        const anchor = anchors[i];
+        const login = (anchor.textContent || '').replace(/\s+/g, ' ').trim();
+        const station = stationFromRow(anchor, login);
+        const added = addCodes(byCode, login, '', station);
+        if (added) withStation++;
+        if (sampleRows.length < 12) {
+          sampleRows.push({
             login: login,
-            name: name,
-            station: picked.text.slice(0, 160),
-          };
+            station: station.slice(0, 120),
+            codes: stationCodes(station),
+            hasTr: !!(anchor.closest && anchor.closest('tr')),
+          });
         }
       }
 
-      // Plain "1-09" station labels in table cells next to a login
-      document.querySelectorAll('tr').forEach(function (tr) {
-        const cells = tr.children;
-        if (!cells || cells.length < 2) return;
-        let login = '';
-        let stationText = '';
-        for (let i = 0; i < cells.length; i++) {
-          const t = (cells[i].innerText || '').replace(/\s+/g, ' ').trim();
-          if (!login && looksLikeLogin(t)) login = t;
-          if (!stationText && (stationCodes(t).length || /^station\b/i.test(t))) stationText = t;
-        }
-        if (!login || !stationText) return;
-        const codes = stationCodes(stationText);
-        for (let c = 0; c < codes.length; c++) {
-          byCode[codes[c]] = { login: login, name: '', station: stationText };
-        }
-      });
-
+      lastScrape = {
+        anchors: anchors.length,
+        withStation: withStation,
+        codes: Object.keys(byCode).length,
+        sampleRows: sampleRows,
+        path: location.pathname,
+        tables: document.querySelectorAll('table').length,
+      };
       return byCode;
+    }
+
+    // Also harvest assignment JSON if the page loads it
+    function walkHarvest(node, byCode, depth) {
+      if (!node || typeof node !== 'object' || depth > 10) return;
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) walkHarvest(node[i], byCode, depth + 1);
+        return;
+      }
+      let login = '';
+      let station = '';
+      let name = '';
+      const keys = Object.keys(node);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        const v = node[k];
+        if (v && typeof v === 'object') {
+          walkHarvest(v, byCode, depth + 1);
+          continue;
+        }
+        if (v == null) continue;
+        const s = String(v).trim();
+        if (!s || s.length > 200) continue;
+        if (/^(login|alias|userlogin|employeelogin|user)$/i.test(k) && looksLikeLogin(s)) login = s;
+        else if (/^(name|fullname|employeename|associatename|displayname)$/i.test(k)) name = s;
+        else if (/station|location|workstation/i.test(k) && stationCodes(s).length) station = s;
+        else if (/Station\s+\d+\s*[-–]\s*\d+/i.test(s) || /^\d+\s*[-–]\s*\d+$/.test(s)) station = station || s;
+      }
+      if (login && station) addCodes(byCode, login, name, station);
+    }
+
+    function installNetHook() {
+      const merge = function (body) {
+        try {
+          if (typeof body !== 'string' || body.length > 4e6 || !/^\s*[\[{]/.test(body)) return;
+          const j = JSON.parse(body);
+          const byCode = scrapeRoster();
+          walkHarvest(j, byCode, 0);
+          if (Object.keys(byCode).length) saveRoster(byCode);
+        } catch (e) { /* ignore */ }
+      };
+      try {
+        const of = window.fetch;
+        if (of && !of.__mem3Andon) {
+          const patched = function () {
+            const a = arguments;
+            return of.apply(this, a).then(function (r) {
+              try {
+                r.clone()
+                  .text()
+                  .then(merge)
+                  .catch(function () {});
+              } catch (e) { /* ignore */ }
+              return r;
+            });
+          };
+          patched.__mem3Andon = true;
+          window.fetch = patched;
+        }
+      } catch (e) { /* ignore */ }
+      try {
+        const proto = XMLHttpRequest.prototype;
+        if (!proto.__mem3Andon) {
+          const oo = proto.open;
+          proto.open = function (m, u) {
+            this.__mem3Url = u;
+            return oo.apply(this, arguments);
+          };
+          const os = proto.send;
+          proto.send = function () {
+            this.addEventListener('load', function () {
+              try {
+                if (!this.responseType || this.responseType === 'text' || this.responseType === '') {
+                  merge(this.responseText);
+                }
+              } catch (e) { /* ignore */ }
+            });
+            return os.apply(this, arguments);
+          };
+          proto.__mem3Andon = true;
+        }
+      } catch (e) { /* ignore */ }
     }
 
     function tick() {
@@ -227,40 +354,54 @@
       const byCode = scrapeRoster();
       if (Object.keys(byCode).length) saveRoster(byCode);
 
+      const R = loadRoster();
+      const n = Object.keys(byCode).length || Object.keys(R.byCode || {}).length;
+      const onAssignments = /assignments/i.test(location.pathname);
+
       let pill = document.getElementById('mem3-andon-ct-pill');
       if (!pill) {
         pill = document.createElement('div');
         pill.id = 'mem3-andon-ct-pill';
         pill.style.cssText =
           'position:fixed;bottom:12px;left:12px;z-index:999999;background:#1b2330;color:#eee;' +
-          'border:1px solid #ff9900;border-radius:6px;padding:6px 10px;font:12px Arial;max-width:280px';
+          'border:2px solid #ff9900;border-radius:6px;padding:8px 10px;font:12px Arial;max-width:320px';
         document.body.appendChild(pill);
       }
-      const n = Object.keys(byCode).length || (loadRoster().stations || 0);
       pill.innerHTML =
         '<b>Andon roster</b> v' +
         VERSION +
         '<br>' +
+        (onAssignments ? '' : '<span style="color:#f90">Open /MEM3/assignments</span><br>') +
         n +
         ' station codes → AVA' +
+        '<br><span style="color:#9ab">anchors ' +
+        lastScrape.anchors +
+        ' · with station ' +
+        lastScrape.withStation +
+        ' · tables ' +
+        lastScrape.tables +
+        '</span>' +
         '<br><button type="button" id="mem3-andon-ct-debug" style="margin-top:4px;cursor:pointer">Copy debug</button>';
       const btn = pill.querySelector('#mem3-andon-ct-debug');
       if (btn) {
         btn.onclick = function () {
-          const R = loadRoster();
-          const sample = Object.keys(R.byCode || {})
-            .slice(0, 25)
+          const cur = loadRoster();
+          const sample = Object.keys(cur.byCode || {})
+            .slice(0, 30)
             .map(function (k) {
-              return k + ' → ' + R.byCode[k].login + ' | ' + (R.byCode[k].station || '');
+              return k + ' → ' + cur.byCode[k].login + ' | ' + (cur.byCode[k].station || '');
             });
           const payload = {
             script: 'MEM3 AVA Andon Dashboard',
             version: VERSION,
             side: 'control-tower',
             url: location.href,
-            rosterStations: Object.keys(R.byCode || {}).length,
-            rosterTs: R.ts ? fmtWhen(R.ts) : null,
+            onAssignments: onAssignments,
+            scrape: lastScrape,
+            rosterStations: Object.keys(cur.byCode || {}).length,
+            rosterTs: cur.ts ? fmtWhen(cur.ts) : null,
             sample: sample,
+            tip: 'anchors should be > 0 on Assignments. If anchors is 0, the board login links were not found.',
           };
           copyText(JSON.stringify(payload, null, 2)).then(function () {
             btn.textContent = 'Copied';
@@ -272,7 +413,8 @@
       }
     }
 
-    setInterval(tick, 3000);
+    installNetHook();
+    setInterval(tick, 2500);
     tick();
     return;
   }
@@ -450,7 +592,7 @@
       }).length,
       sampleAndons: sampleRows,
       sampleRoster: sampleRoster,
-      tip: 'If rosterStations is 0, open CT Assignments in another tab. If keys never match, paste this debug.',
+      tip: 'rosterStations:0 means CT never wrote a map. Open Assignments, confirm the Andon roster pill, Copy debug on CT if still 0.',
     };
   }
 
@@ -490,11 +632,17 @@
       body +=
         '<div style="background:#665200;padding:6px 8px;margin-bottom:6px">Open the AVA <b>Observer</b> page for live andons.</div>';
     }
-    if (stale) {
+    if (!Object.keys(roster.byCode || {}).length) {
       body +=
-        '<div style="background:#a33;padding:6px 8px;margin-bottom:6px">Control Tower roster ' +
-        (roster.ts ? 'stale (' + fmtWhen(roster.ts) + ')' : 'not loaded') +
-        '. Keep <a href="' +
+        '<div style="background:#a33;padding:6px 8px;margin-bottom:6px"><b>No CT roster yet</b> — that is why Who is UNASSIGNED. ' +
+        'Open <a href="' +
+        CT_URL +
+        '" target="_blank" style="color:#fff">CT Assignments</a> in another tab on this same browser, leave it open, and wait until the orange “Andon roster” pill shows station codes &gt; 0. Then click Copy debug there if it stays at 0.</div>';
+    } else if (stale) {
+      body +=
+        '<div style="background:#a33;padding:6px 8px;margin-bottom:6px">Control Tower roster stale (' +
+        fmtWhen(roster.ts) +
+        '). Keep <a href="' +
         CT_URL +
         '" target="_blank" style="color:#fff">CT Assignments</a> open.</div>';
     }
