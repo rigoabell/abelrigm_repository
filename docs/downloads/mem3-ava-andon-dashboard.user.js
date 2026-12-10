@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.3.0
+// @version      3.4.0
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  AVA Observer Line Odd/Even andon dashboard with associate name + login from Control Tower. Keep CT Assignments open. Copy debug + update checks included.
+// @description  One-screen AVA Observer andon analytics (graphs + Line Odd/Even) with name/login from Control Tower. Sized for 150% display scale. No scroll.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -35,10 +35,13 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.3.0';
+  const VERSION = '3.4.0';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
   const CRET_LINES = [1, 2, 3, 4];
+  // Fit one screen at ~150% OS/browser scale (effective CSS viewport is smaller).
+  const DASH_H = 'min(58vh, 420px)';
+  const CHIP_PER_SIDE = 2;
   const SCRIPT_UPDATE_URL =
     'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js';
   const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
@@ -851,15 +854,16 @@
 
     mountCol = col;
     col.innerHTML = '';
-    col.style.minHeight = '220px';
-    col.style.overflow = 'auto';
-    col.style.maxHeight = '85vh';
+    col.style.overflow = 'hidden';
+    col.style.maxHeight = DASH_H;
+    col.style.height = DASH_H;
 
     root = document.createElement('div');
     root.id = 'mem3-andon-dash';
     root.style.cssText =
-      'background:#121820;color:#eee;font:12px/1.35 Arial,sans-serif;border:1px solid #ff9900;' +
-      'border-radius:8px;padding:10px;box-sizing:border-box;width:100%';
+      'background:#121820;color:#eee;font:11px/1.25 Arial,sans-serif;border:1px solid #ff9900;' +
+      'border-radius:8px;padding:6px 8px;box-sizing:border-box;width:100%;height:100%;' +
+      'display:flex;flex-direction:column;gap:6px;overflow:hidden';
     col.appendChild(root);
     return root;
   }
@@ -888,114 +892,25 @@
     });
   }
 
-  function andonCard(r) {
-    const whoName = r.name ? escHtml(r.name) : '';
-    const whoLogin = r.login ? escHtml(r.login) : 'UNASSIGNED';
-    return (
-      '<div style="background:' +
-      r.tier.bg +
-      ';border-left:4px solid ' +
-      r.tier.border +
-      ';border-radius:6px;padding:8px 9px;margin:0 0 8px 0">' +
-      '<div style="font-size:13px;font-weight:800;line-height:1.25">' +
-      (whoName || '<span style="color:#ffcc80">' + whoLogin + '</span>') +
-      '</div>' +
-      (whoName
-        ? '<div style="color:#d7e6f5;font-size:11px;margin-top:1px">' + whoLogin + '</div>'
-        : r.login
-          ? ''
-          : '<div style="color:#ffcc80;font-size:10px">key ' + escHtml(r.key || '?') + '</div>') +
-      '<div style="margin-top:6px;font-weight:700">' +
-      escHtml(r.type) +
-      '</div>' +
-      '<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px;color:#dce7f2;font-size:11px">' +
-      '<span>' +
-      escHtml(r.station) +
-      '</span><span style="white-space:nowrap;font-weight:800">' +
-      fmtOpen(r.openMs) +
-      '</span></div>' +
-      '<div style="color:#9ab;font-size:10px;margin-top:2px">' +
-      fmtWhen(r.raisedAt) +
-      ' · ' +
-      r.tier.label +
-      '</div></div>'
-    );
+  function shortName(r) {
+    if (r.name) {
+      // "Last, First" → "First Last" short, or keep Last
+      const m = r.name.match(/^([^,]+),\s*([^\s]+)/);
+      if (m) return (m[2] + ' ' + m[1]).slice(0, 18);
+      return r.name.slice(0, 18);
+    }
+    return r.login ? r.login.slice(0, 14) : '—';
   }
 
-  function sideColumn(title, list) {
-    const oldest = list.length
-      ? list.reduce(function (a, b) {
-          return a.openMs > b.openMs ? a : b;
-        })
-      : null;
-    return (
-      '<div style="flex:1;min-width:140px">' +
-      '<div style="display:flex;align-items:baseline;gap:6px;margin:0 0 6px 0">' +
-      '<div style="font-weight:800;letter-spacing:0.04em;color:#ff9900">' +
-      escHtml(title) +
-      '</div>' +
-      '<div style="color:#9ab;font-size:11px">' +
-      list.length +
-      (oldest ? ' · oldest ' + fmtOpen(oldest.openMs) : '') +
-      '</div></div>' +
-      (list.length
-        ? list
-            .slice()
-            .sort(function (a, b) {
-              return b.openMs - a.openMs;
-            })
-            .map(andonCard)
-            .join('')
-        : '<div style="color:#567;padding:10px 0;border:1px dashed #345;border-radius:6px;text-align:center">Clear</div>') +
-      '</div>'
-    );
+  function shortType(t) {
+    return String(t || '')
+      .replace(/^I HAVE /i, '')
+      .replace(/^I NEED /i, '')
+      .slice(0, 22);
   }
 
-  function lineBoard(enriched) {
-    let html = '';
-    const other = [];
-    for (let i = 0; i < enriched.length; i++) {
-      const r = enriched[i];
-      if (!r.cret || CRET_LINES.indexOf(r.line) === -1) other.push(r);
-    }
-
-    // KPI chips per line
-    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px 0">';
-    for (let li = 0; li < CRET_LINES.length; li++) {
-      const line = CRET_LINES[li];
-      const onLine = enriched.filter(function (r) {
-        return r.cret && r.line === line;
-      });
-      const oddN = onLine.filter(function (r) {
-        return r.side === 'Odd';
-      }).length;
-      const evenN = onLine.filter(function (r) {
-        return r.side === 'Even';
-      }).length;
-      const hot = onLine.filter(function (r) {
-        return r.openMs >= 10 * 6e4;
-      }).length;
-      html +=
-        '<div style="background:#1b2330;border:1px solid ' +
-        (hot ? '#ff4444' : '#345') +
-        ';border-radius:8px;padding:8px 10px;min-width:88px">' +
-        '<div style="font-weight:800;color:#ff9900">Line ' +
-        line +
-        '</div>' +
-        '<div style="font-size:18px;font-weight:800;margin:2px 0">' +
-        onLine.length +
-        '</div>' +
-        '<div style="color:#9ab;font-size:11px">O ' +
-        oddN +
-        ' · E ' +
-        evenN +
-        (hot ? ' · <span style="color:#f66">' + hot + ' hot</span>' : '') +
-        '</div></div>';
-    }
-    html += '</div>';
-
-    for (let li = 0; li < CRET_LINES.length; li++) {
-      const line = CRET_LINES[li];
+  function lineStats(enriched) {
+    return CRET_LINES.map(function (line) {
       const onLine = enriched.filter(function (r) {
         return r.cret && r.line === line;
       });
@@ -1005,34 +920,329 @@
       const even = onLine.filter(function (r) {
         return r.side === 'Even';
       });
+      return { line: line, total: onLine.length, odd: odd, even: even, all: onLine };
+    });
+  }
+
+  function ageBuckets(enriched) {
+    const b = [
+      { key: '<5m', n: 0, color: '#4a9eda' },
+      { key: '5–10', n: 0, color: '#e6c200' },
+      { key: '10–15', n: 0, color: '#ff9900' },
+      { key: '15m+', n: 0, color: '#ff4444' },
+    ];
+    for (let i = 0; i < enriched.length; i++) {
+      const m = enriched[i].openMs / 6e4;
+      if (m < 5) b[0].n++;
+      else if (m < 10) b[1].n++;
+      else if (m < 15) b[2].n++;
+      else b[3].n++;
+    }
+    return b;
+  }
+
+  function svgGroupedBars(stats) {
+    const W = 320;
+    const H = 110;
+    const padL = 22;
+    const padB = 18;
+    const padT = 8;
+    const padR = 8;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    let maxV = 1;
+    for (let i = 0; i < stats.length; i++) {
+      maxV = Math.max(maxV, stats[i].odd.length, stats[i].even.length);
+    }
+    const groupW = plotW / stats.length;
+    const barW = Math.max(8, groupW * 0.28);
+    let bars = '';
+    let labels = '';
+    for (let i = 0; i < stats.length; i++) {
+      const g = stats[i];
+      const cx = padL + groupW * i + groupW / 2;
+      const oddH = (g.odd.length / maxV) * plotH;
+      const evenH = (g.even.length / maxV) * plotH;
+      const oddX = cx - barW - 2;
+      const evenX = cx + 2;
+      const oddY = padT + plotH - oddH;
+      const evenY = padT + plotH - evenH;
+      bars +=
+        '<rect x="' +
+        oddX +
+        '" y="' +
+        oddY +
+        '" width="' +
+        barW +
+        '" height="' +
+        Math.max(oddH, g.odd.length ? 2 : 0) +
+        '" fill="#4a9eda" rx="2"/>' +
+        '<rect x="' +
+        evenX +
+        '" y="' +
+        evenY +
+        '" width="' +
+        barW +
+        '" height="' +
+        Math.max(evenH, g.even.length ? 2 : 0) +
+        '" fill="#ff9900" rx="2"/>';
+      if (g.odd.length) {
+        bars +=
+          '<text x="' +
+          (oddX + barW / 2) +
+          '" y="' +
+          (oddY - 2) +
+          '" text-anchor="middle" fill="#cde" font-size="9">' +
+          g.odd.length +
+          '</text>';
+      }
+      if (g.even.length) {
+        bars +=
+          '<text x="' +
+          (evenX + barW / 2) +
+          '" y="' +
+          (evenY - 2) +
+          '" text-anchor="middle" fill="#cde" font-size="9">' +
+          g.even.length +
+          '</text>';
+      }
+      labels +=
+        '<text x="' +
+        cx +
+        '" y="' +
+        (H - 4) +
+        '" text-anchor="middle" fill="#9ab" font-size="10">L' +
+        g.line +
+        '</text>';
+    }
+    // y axis ticks
+    let grid = '';
+    for (let t = 0; t <= maxV; t++) {
+      if (maxV > 4 && t % Math.ceil(maxV / 3) !== 0 && t !== maxV) continue;
+      const y = padT + plotH - (t / maxV) * plotH;
+      grid +=
+        '<line x1="' +
+        padL +
+        '" y1="' +
+        y +
+        '" x2="' +
+        (W - padR) +
+        '" y2="' +
+        y +
+        '" stroke="#2c3a4f" stroke-width="1"/>' +
+        '<text x="' +
+        (padL - 3) +
+        '" y="' +
+        (y + 3) +
+        '" text-anchor="end" fill="#678" font-size="9">' +
+        t +
+        '</text>';
+    }
+    return (
+      '<svg viewBox="0 0 ' +
+      W +
+      ' ' +
+      H +
+      '" width="100%" height="110" preserveAspectRatio="xMidYMid meet" style="display:block">' +
+      grid +
+      bars +
+      labels +
+      '</svg>'
+    );
+  }
+
+  function svgAgeDonut(buckets, total) {
+    const S = 110;
+    const cx = 55;
+    const cy = 52;
+    const r = 34;
+    const stroke = 14;
+    const circ = 2 * Math.PI * r;
+    let offset = 0;
+    let arcs = '';
+    if (!total) {
+      arcs =
+        '<circle cx="' +
+        cx +
+        '" cy="' +
+        cy +
+        '" r="' +
+        r +
+        '" fill="none" stroke="#2c3a4f" stroke-width="' +
+        stroke +
+        '"/>';
+    } else {
+      for (let i = 0; i < buckets.length; i++) {
+        const b = buckets[i];
+        if (!b.n) continue;
+        const len = (b.n / total) * circ;
+        arcs +=
+          '<circle cx="' +
+          cx +
+          '" cy="' +
+          cy +
+          '" r="' +
+          r +
+          '" fill="none" stroke="' +
+          b.color +
+          '" stroke-width="' +
+          stroke +
+          '" stroke-dasharray="' +
+          len +
+          ' ' +
+          (circ - len) +
+          '" stroke-dashoffset="' +
+          -offset +
+          '" transform="rotate(-90 ' +
+          cx +
+          ' ' +
+          cy +
+          ')"/>';
+        offset += len;
+      }
+    }
+    let legend = '';
+    let lx = 8;
+    for (let i = 0; i < buckets.length; i++) {
+      const b = buckets[i];
+      legend +=
+        '<rect x="' +
+        lx +
+        '" y="100" width="7" height="7" fill="' +
+        b.color +
+        '" rx="1"/>' +
+        '<text x="' +
+        (lx + 9) +
+        '" y="107" fill="#9ab" font-size="8">' +
+        b.key +
+        ' ' +
+        b.n +
+        '</text>';
+      lx += 42;
+    }
+    return (
+      '<svg viewBox="0 0 ' +
+      S +
+      ' 112" width="100%" height="110" preserveAspectRatio="xMidYMid meet" style="display:block">' +
+      arcs +
+      '<text x="' +
+      cx +
+      '" y="' +
+      (cy - 2) +
+      '" text-anchor="middle" fill="#fff" font-size="18" font-weight="800">' +
+      total +
+      '</text>' +
+      '<text x="' +
+      cx +
+      '" y="' +
+      (cy + 12) +
+      '" text-anchor="middle" fill="#9ab" font-size="9">active</text>' +
+      legend +
+      '</svg>'
+    );
+  }
+
+  function miniChip(r) {
+    return (
+      '<div title="' +
+      escHtml((r.name ? r.name + ' / ' : '') + (r.login || 'UNASSIGNED') + ' · ' + r.type + ' · ' + r.station) +
+      '" style="display:flex;align-items:center;gap:4px;background:' +
+      r.tier.bg +
+      ';border-left:3px solid ' +
+      r.tier.border +
+      ';border-radius:4px;padding:2px 5px;margin:0 0 3px 0;min-width:0">' +
+      '<div style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;font-size:10px">' +
+      escHtml(shortName(r)) +
+      (r.login && r.name ? ' · ' + escHtml(r.login.slice(0, 10)) : '') +
+      '</div>' +
+      '<div style="flex-shrink:0;font-weight:800;font-size:10px">' +
+      fmtOpen(r.openMs).replace(/ (\d+)s/, '') +
+      '</div></div>'
+    );
+  }
+
+  function sideStack(label, list, color) {
+    const sorted = list.slice().sort(function (a, b) {
+      return b.openMs - a.openMs;
+    });
+    const show = sorted.slice(0, CHIP_PER_SIDE);
+    const more = sorted.length - show.length;
+    return (
+      '<div style="flex:1;min-width:0">' +
+      '<div style="display:flex;justify-content:space-between;color:' +
+      color +
+      ';font-weight:800;font-size:10px;margin-bottom:2px">' +
+      '<span>' +
+      label +
+      '</span><span>' +
+      list.length +
+      '</span></div>' +
+      (show.length ? show.map(miniChip).join('') : '<div style="color:#456;font-size:10px;padding:4px 0">—</div>') +
+      (more > 0 ? '<div style="color:#9ab;font-size:9px">+' + more + ' more</div>' : '') +
+      '</div>'
+    );
+  }
+
+  function lineBoard(enriched) {
+    const stats = lineStats(enriched);
+    const buckets = ageBuckets(enriched);
+    const other = enriched.filter(function (r) {
+      return !r.cret || CRET_LINES.indexOf(r.line) === -1;
+    });
+
+    let html =
+      '<div style="display:grid;grid-template-columns:1.35fr 0.9fr;gap:6px;flex:0 0 auto">' +
+      '<div style="background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:4px 6px 2px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0">' +
+      '<span style="font-weight:800;color:#ff9900;font-size:10px">COUNT BY LINE · ODD / EVEN</span>' +
+      '<span style="color:#9ab;font-size:9px"><span style="color:#4a9eda">■</span> Odd &nbsp;<span style="color:#ff9900">■</span> Even</span>' +
+      '</div>' +
+      svgGroupedBars(stats) +
+      '</div>' +
+      '<div style="background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:4px 4px 0">' +
+      '<div style="font-weight:800;color:#ff9900;font-size:10px;padding-left:4px">AGE MIX</div>' +
+      svgAgeDonut(buckets, enriched.length) +
+      '</div></div>';
+
+    html +=
+      '<div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:5px;flex:1;min-height:0;overflow:hidden">';
+    for (let i = 0; i < stats.length; i++) {
+      const g = stats[i];
+      const hot = g.all.filter(function (r) {
+        return r.openMs >= 10 * 6e4;
+      }).length;
       html +=
-        '<div style="background:#1b2330;border:1px solid #2c3a4f;border-radius:8px;padding:10px;margin:0 0 10px 0">' +
-        '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
-        '<div style="font-size:14px;font-weight:800">Line ' +
-        line +
+        '<div style="background:#1b2330;border:1px solid ' +
+        (hot ? '#a33' : '#2c3a4f') +
+        ';border-radius:6px;padding:5px 6px;min-height:0;overflow:hidden;display:flex;flex-direction:column">' +
+        '<div style="display:flex;align-items:baseline;gap:6px;margin-bottom:3px">' +
+        '<span style="font-weight:800;font-size:12px">L' +
+        g.line +
+        '</span>' +
+        '<span style="color:#9ab;font-size:10px">' +
+        g.total +
+        ' active</span>' +
+        (hot ? '<span style="color:#f66;font-size:10px;margin-left:auto">' + hot + ' hot</span>' : '') +
         '</div>' +
-        '<div style="color:#9ab">' +
-        onLine.length +
-        ' active</div>' +
-        '<div style="margin-left:auto;color:#678;font-size:11px">Odd stations = Odd · Even stations = Even</div>' +
-        '</div>' +
-        '<div style="display:flex;gap:12px;align-items:flex-start">' +
-        sideColumn('Odd', odd) +
-        sideColumn('Even', even) +
+        '<div style="display:flex;gap:6px;min-height:0;flex:1">' +
+        sideStack('Odd', g.odd, '#4a9eda') +
+        sideStack('Even', g.even, '#ff9900') +
         '</div></div>';
     }
+    html += '</div>';
 
     if (other.length) {
       html +=
-        '<div style="background:#1b2330;border:1px solid #2c3a4f;border-radius:8px;padding:10px">' +
-        '<div style="font-weight:800;margin-bottom:8px">Other / non-CRET</div>' +
+        '<div style="flex:0 0 auto;color:#9ab;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+        other.length +
+        ' other/non-CRET · ' +
         other
-          .slice()
-          .sort(function (a, b) {
-            return b.openMs - a.openMs;
+          .slice(0, 3)
+          .map(function (r) {
+            return shortName(r) + ' ' + fmtOpen(r.openMs).replace(/ (\d+)s/, '');
           })
-          .map(andonCard)
-          .join('') +
+          .join(' · ') +
+        (other.length > 3 ? ' · +' + (other.length - 3) : '') +
         '</div>';
     }
     return html;
@@ -1124,48 +1334,50 @@
       : null;
 
     let body =
-      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">' +
-      '<b style="color:#ff9900;font-size:14px">Andon · Line Odd/Even</b>' +
-      '<span style="color:#9ab">v' +
+      '<div style="display:flex;gap:6px;align-items:center;flex:0 0 auto;min-height:0;flex-wrap:nowrap">' +
+      '<b style="color:#ff9900;font-size:12px;white-space:nowrap">Andon · Odd/Even</b>' +
+      '<span style="color:#9ab;font-size:10px">v' +
       VERSION +
       '</span>' +
-      '<span>' +
+      '<span style="font-size:10px;white-space:nowrap">' +
       rows.length +
-      ' active · ' +
+      ' · ' +
       matched +
       ' matched · ' +
       named +
       ' named</span>' +
       (oldest
-        ? '<span style="color:#f90">oldest ' + fmtOpen(oldest.openMs) + ' · ' + escHtml(oldest.label) + '</span>'
+        ? '<span style="color:#f90;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">oldest ' +
+          fmtOpen(oldest.openMs).replace(/ (\d+)s/, '') +
+          ' ' +
+          escHtml(oldest.label) +
+          '</span>'
         : '') +
-      '<button type="button" id="mem3-andon-copy" style="margin-left:auto;cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:4px;padding:3px 8px">Copy debug</button>' +
-      '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:4px;padding:3px 8px">Copy install link</button>' +
+      '<button type="button" id="mem3-andon-copy" style="margin-left:auto;cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Debug</button>' +
+      '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:3px;padding:1px 6px;font-size:10px">Link</button>' +
       '</div>';
 
     if (!/\/observer/i.test(location.pathname)) {
       body +=
-        '<div style="background:#665200;padding:6px 8px;margin-bottom:8px">Open the AVA <b>Observer</b> page for live andons.</div>';
+        '<div style="flex:0 0 auto;background:#665200;padding:3px 6px;font-size:10px">Open AVA <b>Observer</b> for live andons.</div>';
     }
     if (!Object.keys(roster.byCode || {}).length) {
       body +=
-        '<div style="background:#a33;padding:6px 8px;margin-bottom:8px"><b>No CT roster yet</b> — open <a href="' +
+        '<div style="flex:0 0 auto;background:#a33;padding:3px 6px;font-size:10px"><b>No CT roster</b> — open <a href="' +
         CT_URL +
-        '" target="_blank" style="color:#fff">CT Assignments</a> in another tab until the Andon roster pill shows stations &gt; 0.</div>';
+        '" target="_blank" style="color:#fff">Assignments</a>.</div>';
     } else if (stale) {
       body +=
-        '<div style="background:#a33;padding:6px 8px;margin-bottom:8px">Control Tower roster stale (' +
-        fmtWhen(roster.ts) +
-        '). Keep <a href="' +
+        '<div style="flex:0 0 auto;background:#a33;padding:3px 6px;font-size:10px">CT roster stale — keep <a href="' +
         CT_URL +
-        '" target="_blank" style="color:#fff">CT Assignments</a> open.</div>';
+        '" target="_blank" style="color:#fff">Assignments</a> open.</div>';
     }
 
     if (!rows.length) {
       body +=
-        '<div style="padding:18px;text-align:center;color:#9ab;border:1px dashed #345;border-radius:8px">No active andons on screen</div>';
+        '<div style="flex:1;display:flex;align-items:center;justify-content:center;color:#9ab;border:1px dashed #345;border-radius:6px">No active andons</div>';
     } else {
-      body += lineBoard(enriched);
+      body += '<div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;overflow:hidden">' + lineBoard(enriched) + '</div>';
     }
 
     host.innerHTML = body;
@@ -1178,13 +1390,13 @@
           .then(function () {
             btn.textContent = 'Copied';
             setTimeout(function () {
-              btn.textContent = 'Copy debug';
-            }, 1200);
+            btn.textContent = 'Debug';
+          }, 1200);
           })
           .catch(function () {
-            btn.textContent = 'Copy failed';
+            btn.textContent = 'Fail';
             setTimeout(function () {
-              btn.textContent = 'Copy debug';
+              btn.textContent = 'Debug';
             }, 1500);
           });
       };
@@ -1193,9 +1405,9 @@
     if (share) {
       share.onclick = function () {
         copyText(SCRIPT_UPDATE_URL).then(function () {
-          share.textContent = 'Link copied';
+          share.textContent = 'Copied';
           setTimeout(function () {
-            share.textContent = 'Copy install link';
+            share.textContent = 'Link';
           }, 1200);
         });
       };
