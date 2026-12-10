@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.2
+// @version      3.4.3
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  One-screen AVA Observer andon analytics (Odd/Even line chart + grid) with name/login from Control Tower. No age mix. Sized for 150% scale.
+// @description  One-screen AVA Observer andon analytics (Odd/Even chart + grid + oldest list) with name/login from Control Tower. Sized for 150% scale.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
@@ -35,13 +35,14 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.2';
+  const VERSION = '3.4.3';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
   const CRET_LINES = [1, 2, 3, 4];
-  // ~65% of the 3.4.1 tall panel (was min(116vh, 840px)).
-  const DASH_H = 'min(75vh, 546px)';
+  // ~10% taller than 3.4.2 (was min(75vh, 546px)).
+  const DASH_H = 'min(83vh, 601px)';
   const CHIP_PER_SIDE = 3;
+  const OLDEST_SHOW = 8;
   const SCRIPT_UPDATE_URL =
     'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js';
   const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
@@ -1134,6 +1135,60 @@
     return html;
   }
 
+  function oldestPanel(enriched) {
+    const sorted = enriched.slice().sort(function (a, b) {
+      return b.openMs - a.openMs;
+    });
+    const show = sorted.slice(0, OLDEST_SHOW);
+    let rowsHtml = '';
+    if (!show.length) {
+      rowsHtml = '<div style="color:#567;padding:8px 0;text-align:center">No active andons</div>';
+    } else {
+      for (let i = 0; i < show.length; i++) {
+        const r = show[i];
+        const who = r.name
+          ? escHtml(r.name) +
+            '<div style="color:#9ab;font-size:9px;font-weight:600">' +
+            escHtml(r.login || '') +
+            '</div>'
+          : '<span style="color:#ffcc80">' + escHtml(r.login || 'UNASSIGNED') + '</span>';
+        rowsHtml +=
+          '<div style="background:' +
+          r.tier.bg +
+          ';border-left:3px solid ' +
+          r.tier.border +
+          ';border-radius:5px;padding:5px 6px;margin:0 0 5px 0">' +
+          '<div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start">' +
+          '<div style="min-width:0;flex:1;font-weight:800;font-size:11px;line-height:1.2">' +
+          who +
+          '</div>' +
+          '<div style="flex-shrink:0;font-weight:800;font-size:11px;white-space:nowrap">' +
+          fmtOpen(r.openMs).replace(/ (\d+)s/, '') +
+          '</div></div>' +
+          '<div style="margin-top:3px;font-size:10px;font-weight:700;color:#ffe0b0">' +
+          escHtml(shortType(r.type)) +
+          '</div>' +
+          '<div style="margin-top:2px;font-size:9px;color:#9ab">' +
+          escHtml(r.label || '') +
+          ' · ' +
+          escHtml(r.station) +
+          '</div></div>';
+      }
+    }
+    const more = sorted.length - show.length;
+    return (
+      '<div style="height:100%;min-height:0;display:flex;flex-direction:column;background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:6px;overflow:hidden">' +
+      '<div style="flex:0 0 auto;display:flex;align-items:baseline;gap:6px;margin-bottom:6px">' +
+      '<span style="font-weight:800;color:#ff9900;font-size:11px">OLDEST</span>' +
+      '<span style="color:#9ab;font-size:9px">who · what</span>' +
+      (more > 0 ? '<span style="margin-left:auto;color:#678;font-size:9px">+' + more + '</span>' : '') +
+      '</div>' +
+      '<div style="flex:1;min-height:0;overflow:hidden">' +
+      rowsHtml +
+      '</div></div>'
+    );
+  }
+
   function buildDebug(rows, roster) {
     const enriched = enrichRows(rows, roster);
     const sampleRoster = Object.keys(roster.byCode || {})
@@ -1263,7 +1318,14 @@
       body +=
         '<div style="flex:1;display:flex;align-items:center;justify-content:center;color:#9ab;border:1px dashed #345;border-radius:6px">No active andons</div>';
     } else {
-      body += '<div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;overflow:hidden">' + lineBoard(enriched) + '</div>';
+      body +=
+        '<div style="flex:1;min-height:0;display:grid;grid-template-columns:2fr 1fr;gap:6px;overflow:hidden">' +
+        '<div style="min-width:0;min-height:0;display:flex;flex-direction:column;gap:6px;overflow:hidden">' +
+        lineBoard(enriched) +
+        '</div>' +
+        '<div style="min-width:0;min-height:0;overflow:hidden">' +
+        oldestPanel(enriched) +
+        '</div></div>';
     }
 
     host.innerHTML = body;
