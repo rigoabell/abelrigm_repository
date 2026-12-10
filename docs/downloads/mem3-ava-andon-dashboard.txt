@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.9
+// @version      3.5.0
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login/station from Control Tower. Sized for 150% scale.
@@ -38,7 +38,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.9';
+  const VERSION = '3.5.0';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -52,8 +52,10 @@
   }
   // ~10% taller than 3.4.2 (was min(75vh, 546px)).
   const DASH_H = 'min(83vh, 601px)';
-  const OLDEST_SHOW = 8;
   const SIDE_GAP = '6px';
+  const SCROLL_CSS =
+    'flex:1;min-height:0;height:100%;max-height:100%;overflow-x:hidden;overflow-y:auto;' +
+    '-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-gutter:stable';
   function sideCode(line, side) {
     return String(line) + (side === 'Odd' ? 'O' : 'E');
   }
@@ -1149,7 +1151,21 @@
     root.style.cssText =
       'background:#121820;color:#eee;font:11px/1.25 Arial,sans-serif;border:1px solid #ff9900;' +
       'border-radius:8px;padding:6px 8px;box-sizing:border-box;width:100%;height:100%;' +
-      'display:flex;flex-direction:column;gap:6px;overflow:hidden';
+      'max-height:100%;min-height:0;display:flex;flex-direction:column;gap:6px;overflow:hidden';
+    if (!document.getElementById('mem3-andon-scroll-style')) {
+      const st = document.createElement('style');
+      st.id = 'mem3-andon-scroll-style';
+      st.textContent =
+        '#mem3-andon-dash, #mem3-andon-dash * { box-sizing:border-box; }' +
+        '#mem3-andon-dash .mem3-scroll {' +
+        'overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;' +
+        'overscroll-behavior:contain;min-height:0;}' +
+        '#mem3-andon-dash .mem3-scroll::-webkit-scrollbar{width:6px;}' +
+        '#mem3-andon-dash .mem3-scroll::-webkit-scrollbar-thumb{background:#456;border-radius:3px;}' +
+        '#mem3-andon-dash .mem3-tile{min-height:0;height:100%;max-height:100%;overflow:hidden;}' +
+        '#mem3-andon-dash .mem3-grid{min-height:0;height:100%;}';
+      document.documentElement.appendChild(st);
+    }
     col.appendChild(root);
     return root;
   }
@@ -1351,9 +1367,9 @@
       return r.openMs >= 10 * 6e4;
     }).length;
     return (
-      '<div style="background:#1b2330;border:1px solid ' +
+      '<div class="mem3-tile" style="background:#1b2330;border:1px solid ' +
       (hot ? '#a33' : '#2c3a4f') +
-      ';border-radius:6px;padding:5px 6px;min-height:0;overflow:hidden;display:flex;flex-direction:column">' +
+      ';border-radius:6px;padding:5px 6px;display:flex;flex-direction:column;min-height:0;height:100%;max-height:100%;overflow:hidden">' +
       '<div style="flex:0 0 auto;display:flex;align-items:baseline;gap:5px;margin-bottom:3px">' +
       '<span style="font-weight:800;font-size:11px;color:' +
       color +
@@ -1365,7 +1381,9 @@
       '</span>' +
       (hot ? '<span style="color:#f66;font-size:9px;margin-left:auto">' + hot + ' hot</span>' : '') +
       '</div>' +
-      '<div style="flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch">' +
+      '<div class="mem3-scroll" style="' +
+      SCROLL_CSS +
+      '">' +
       (sorted.length
         ? sorted.map(miniChip).join('')
         : '<div style="color:#456;font-size:10px;padding:6px 0;text-align:center">Clear</div>') +
@@ -1381,6 +1399,7 @@
     });
 
     let html =
+      '<div style="flex:1;min-height:0;height:100%;max-height:100%;display:flex;flex-direction:column;gap:6px;overflow:hidden">' +
       '<div style="flex:0 0 auto;background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:4px 6px 2px">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0">' +
       '<span style="font-weight:800;color:#ff9900;font-size:10px">COUNT BY SIDE · EACH LINE ODD / EVEN</span>' +
@@ -1389,11 +1408,11 @@
       svgGroupedBars(stats) +
       '</div>';
 
-    // 8 equal tiles — L1 Odd is as separate from L1 Even as from any other side
+    // 8 equal tiles — each scrolls its own list when content overflows
     html +=
-      '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:' +
+      '<div class="mem3-grid" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:' +
       SIDE_GAP +
-      ';flex:1;min-height:0;overflow:hidden">';
+      ';flex:1;min-height:0;height:100%;overflow:hidden;align-content:stretch">' ;
     for (let i = 0; i < series.length; i++) {
       const s = series[i];
       html += sideTile(s.line, s.side, s.list, s.color);
@@ -1414,6 +1433,7 @@
         (other.length > 3 ? ' · +' + (other.length - 3) : '') +
         '</div>';
     }
+    html += '</div>';
     return html;
   }
 
@@ -1421,13 +1441,12 @@
     const sorted = enriched.slice().sort(function (a, b) {
       return b.openMs - a.openMs;
     });
-    const show = sorted.slice(0, OLDEST_SHOW);
     let rowsHtml = '';
-    if (!show.length) {
+    if (!sorted.length) {
       rowsHtml = '<div style="color:#567;padding:8px 0;text-align:center">No active andons</div>';
     } else {
-      for (let i = 0; i < show.length; i++) {
-        const r = show[i];
+      for (let i = 0; i < sorted.length; i++) {
+        const r = sorted[i];
         const name = cleanPersonName(r.name);
         const st = shortStation(r);
         const place = (r.label ? r.label + ' · ' : '') + st;
@@ -1459,15 +1478,18 @@
           '</div></div>';
       }
     }
-    const more = sorted.length - show.length;
     return (
-      '<div style="height:100%;min-height:0;display:flex;flex-direction:column;background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:6px;overflow:hidden">' +
+      '<div style="height:100%;max-height:100%;min-height:0;display:flex;flex-direction:column;background:#1b2330;border:1px solid #2c3a4f;border-radius:6px;padding:6px;overflow:hidden">' +
       '<div style="flex:0 0 auto;display:flex;align-items:baseline;gap:6px;margin-bottom:6px">' +
       '<span style="font-weight:800;color:#ff9900;font-size:11px">OLDEST</span>' +
       '<span style="color:#9ab;font-size:9px">station · issue · name</span>' +
-      (more > 0 ? '<span style="margin-left:auto;color:#678;font-size:9px">+' + more + '</span>' : '') +
+      '<span style="margin-left:auto;color:#678;font-size:9px">' +
+      sorted.length +
+      '</span>' +
       '</div>' +
-      '<div style="flex:1;min-height:0;overflow:hidden">' +
+      '<div class="mem3-scroll" style="' +
+      SCROLL_CSS +
+      '">' +
       rowsHtml +
       '</div></div>'
     );
@@ -1606,11 +1628,11 @@
         '<div style="flex:1;display:flex;align-items:center;justify-content:center;color:#9ab;border:1px dashed #345;border-radius:6px">No active andons</div>';
     } else {
       body +=
-        '<div style="flex:1;min-height:0;display:grid;grid-template-columns:2fr 1fr;gap:6px;overflow:hidden">' +
-        '<div style="min-width:0;min-height:0;display:flex;flex-direction:column;gap:6px;overflow:hidden">' +
+        '<div style="flex:1;min-height:0;height:100%;max-height:100%;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:6px;overflow:hidden;align-items:stretch">' +
+        '<div style="min-width:0;min-height:0;height:100%;max-height:100%;overflow:hidden;display:flex;flex-direction:column">' +
         lineBoard(enriched) +
         '</div>' +
-        '<div style="min-width:0;min-height:0;overflow:hidden">' +
+        '<div style="min-width:0;min-height:0;height:100%;max-height:100%;overflow:hidden;display:flex;flex-direction:column">' +
         oldestPanel(enriched) +
         '</div></div>';
     }
