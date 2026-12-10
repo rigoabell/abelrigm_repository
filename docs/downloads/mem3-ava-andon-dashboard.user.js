@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.5.0
+// @version      3.5.1
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login/station from Control Tower. Sized for 150% scale.
@@ -38,7 +38,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.5.0';
+  const VERSION = '3.5.1';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -921,7 +921,7 @@
         pill = document.createElement('div');
         pill.id = 'mem3-andon-ct-pill';
         pill.style.cssText =
-          'position:fixed;bottom:12px;left:12px;z-index:999999;background:#1b2330;color:#eee;' +
+          'position:fixed;bottom:12px;right:12px;z-index:999999;background:#1b2330;color:#eee;' +
           'border:2px solid #ff9900;border-radius:6px;padding:8px 10px;font:12px Arial;max-width:340px';
         document.body.appendChild(pill);
       }
