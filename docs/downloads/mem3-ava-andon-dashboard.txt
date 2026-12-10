@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.5
+// @version      3.4.6
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login/station from Control Tower. Sized for 150% scale.
@@ -12,12 +12,15 @@
 // @match        https://control-tower.meta.amazon.dev/MEM3/*
 // @match        https://control-tower.meta.amazon.dev/MEM3/assignments*
 // @connect      raw.githubusercontent.com
+// @connect      control-tower.meta.amazon.dev
+// @connect      beta.control-tower.meta.amazon.dev
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_setClipboard
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
+// @grant        unsafeWindow
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -35,13 +38,18 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.5';
+  const VERSION = '3.4.6';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
+  // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
+  const PERSON_NAME_FIND = /[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*/;
   const KEY_LOGIN = /^(login|alias|username|user|userlogin|employeelogin)$/i;
   const KEY_NAME = /^(name|fullname|full_name|employeename|employee_name|associatename)$/i;
   const CRET_LINES = [1, 2, 3, 4];
   const WAREHOUSE = 'MEM3';
+  function pageWindow() {
+    return typeof unsafeWindow !== 'undefined' && unsafeWindow ? unsafeWindow : window;
+  }
   // ~10% taller than 3.4.2 (was min(75vh, 546px)).
   const DASH_H = 'min(83vh, 601px)';
   const CHIP_PER_SIDE = 3;
@@ -152,18 +160,48 @@
     return /\bUPH\b|\bIDLE\b|\bOverride\b|\d+(?:\.\d+)?\s*%/i.test(s);
   }
 
-  function isPersonName(text) {
-    const s = String(text || '')
+  function extractCanonicalName(text) {
+    const raw = String(text || '')
       .replace(/\s*Status\b.*$/i, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (!s || s.length > 80) return false;
-    if (isMetricJunk(s) || looksLikeLogin(s)) return false;
-    return PERSON_NAME_RE.test(s);
+    if (!raw || raw.length > 120 || isMetricJunk(raw) || looksLikeLogin(raw)) return '';
+    if (PERSON_NAME_RE.test(raw)) return raw;
+    const m = raw.match(PERSON_NAME_FIND);
+    if (!m) return '';
+    const words = m[0].trim().split(/\s+/);
+    while (words.length) {
+      const candidate = words.join(' ');
+      if (PERSON_NAME_RE.test(candidate)) return candidate;
+      words.pop();
+    }
+    return '';
   }
 
-  function cleanStationText(text) {
+  function extractPersonName(text) {
+    const canonical = extractCanonicalName(text);
+    if (canonical) return canonical;
+    const raw = String(text || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!raw || raw.length > 80 || isMetricJunk(raw) || looksLikeLogin(raw)) return '';
+    // Productivity Panel tips use "First Last" (swapped from Last,First).
+    if (raw.indexOf(',') === -1 && /^[A-Za-z][A-Za-z'`. -]*(?:\s+[A-Za-z][A-Za-z'`. -]*){1,3}$/.test(raw)) {
+      return raw;
+    }
+    return '';
+  }
+
+  function isPersonName(text) {
+    return !!extractPersonName(text);
+  }
+
+  function cleanStationText(text, login) {
     let station = String(text || '').replace(/\s+/g, ' ').trim();
+    if (login) {
+      const re = new RegExp('\\b' + String(login).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'ig');
+      station = station.replace(re, ' ');
+    }
     station = station.replace(/\s+No UPH for\b.*$/i, '');
     station = station.replace(/\s+\d+(?:\.\d+)?\s+UPH\b.*$/i, '');
     station = station.replace(/\s+\d+(?:\.\d+)?%\s+IDLE\b.*$/i, '');
@@ -193,11 +231,7 @@
 
   // Only keep real associate names (Last, First). Never UPH / IDLE / status.
   function cleanPersonName(n) {
-    const s = String(n || '')
-      .replace(/\s*Status\b.*$/i, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    return isPersonName(s) ? s : '';
+    return extractPersonName(n);
   }
 
   function scrubRosterMaps(byCode, byLogin) {
@@ -220,7 +254,7 @@
       out[codes[i]] = {
         login: login,
         name: name,
-        station: cleanStationText(p.station || ''),
+        station: cleanStationText(p.station || '', login),
       };
     }
     return { byCode: out, byLogin: names };
@@ -254,7 +288,7 @@
         byCode[codes[c]] = {
           login: login,
           name: name,
-          station: cleanStationText(rec.station || ''),
+          station: cleanStationText(rec.station || '', login),
         };
       }
     }
@@ -489,7 +523,7 @@
 
     function addCodes(byCode, login, name, stationText) {
       if (isBlankLogin(login) || !looksLikeLogin(login)) return 0;
-      const station = cleanStationText(stationText).slice(0, 200);
+      const station = cleanStationText(stationText, login).slice(0, 200);
       const codes = stationCodes(station);
       if (!codes.length) return 0;
       rememberName(login, name);
@@ -508,12 +542,7 @@
       const tr = anchor && anchor.closest ? anchor.closest('tr') : null;
       let station = tr ? String(tr.innerText || tr.textContent || '') : '';
       station = station.replace(/\s+/g, ' ').trim();
-      if (login && station) {
-        const idx = station.toLowerCase().lastIndexOf(String(login).toLowerCase());
-        if (idx !== -1) station = station.slice(0, idx) + station.slice(idx + login.length);
-        station = cleanStationText(station);
-      }
-      return station;
+      return cleanStationText(station, login);
     }
 
     function nameFromReact(el) {
@@ -550,23 +579,55 @@
     }
 
     function nameFromRow(anchor, login) {
-      const cached = byLoginNames[String(login || '').toLowerCase()];
+      const key = String(login || '').toLowerCase();
+      const cached = byLoginNames[key];
       if (cached) return cached;
+      // Productivity Panel writes First Last onto login anchors when IDENTITY is loaded.
+      if (anchor && anchor.getAttribute) {
+        const tip = cleanPersonName(anchor.getAttribute('data-mem3-name-tip') || '');
+        if (tip) {
+          rememberName(login, tip);
+          return tip;
+        }
+      }
       const tr = anchor && anchor.closest ? anchor.closest('tr') : null;
       if (!tr) return '';
       const fromReact = nameFromReact(anchor) || nameFromReact(tr);
-      if (fromReact) return fromReact;
+      if (fromReact) {
+        rememberName(login, fromReact);
+        return fromReact;
+      }
       const img = tr.querySelector('img[alt]');
       if (img) {
         const alt = cleanPersonName(img.getAttribute('alt') || '');
-        if (alt) return alt;
+        if (alt) {
+          rememberName(login, alt);
+          return alt;
+        }
       }
       const titled = cleanPersonName(anchor.getAttribute('title') || anchor.getAttribute('aria-label') || '');
-      if (titled) return titled;
+      if (titled) {
+        rememberName(login, titled);
+        return titled;
+      }
       const text = (tr.innerText || '').replace(/\s+/g, ' ').trim();
-      const comma = text.match(/\b([A-Za-z][A-Za-z'`. -]{1,40},\s*[A-Za-z][A-Za-z'`. -]{1,40})\b/);
-      if (comma) return cleanPersonName(comma[1]);
+      const extracted = extractPersonName(text);
+      if (extracted) {
+        rememberName(login, extracted);
+        return extracted;
+      }
       return '';
+    }
+
+    function scrapeProductivityTips() {
+      const tips = document.querySelectorAll('[data-mem3-name-tip]');
+      for (let i = 0; i < tips.length; i++) {
+        const el = tips[i];
+        const tip = cleanPersonName(el.getAttribute('data-mem3-name-tip') || '');
+        if (!tip) continue;
+        const login = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (looksLikeLogin(login)) rememberName(login, tip);
+      }
     }
 
     function boardAnchors() {
@@ -637,10 +698,20 @@
       return byCode;
     }
 
-    // Harvest login → Last, First from CT / FCLM JSON (strict name only).
+    const identityDebug = {
+      lastOk: false,
+      lastStatus: '',
+      lastBytes: 0,
+      harvested: 0,
+      sample: [],
+    };
+
+    // Harvest login → Last, First from CT employee roster JSON (strict comma names).
     function harvestIdentities(data) {
       let budget = 1000000;
+      let found = 0;
       const stack = [data];
+      const samples = [];
       while (stack.length && budget > 0) {
         const node = stack.pop();
         budget--;
@@ -668,10 +739,23 @@
           const s = String(v).trim();
           if (!s || s.length > 120) continue;
           if (KEY_LOGIN.test(k) && looksLikeLogin(s)) login = s;
-          else if (KEY_NAME.test(k) && isPersonName(s)) name = cleanPersonName(s);
+          else if (KEY_NAME.test(k)) {
+            const n = extractCanonicalName(s);
+            if (n) name = n;
+          }
         }
-        if (login && name) rememberName(login, name);
+        if (login && name) {
+          rememberName(login, name);
+          found++;
+          if (samples.length < 8) samples.push(login + ' → ' + name);
+        }
       }
+      if (found) {
+        identityDebug.harvested = Object.keys(byLoginNames).length;
+        identityDebug.sample = samples;
+        identityDebug.lastOk = true;
+      }
+      return found;
     }
 
     function applyNamesToBoard(byCode) {
@@ -681,44 +765,69 @@
         if (!p || !p.login) continue;
         const n = cleanPersonName(p.name) || byLoginNames[String(p.login).toLowerCase()] || '';
         if (n) p.name = n;
-        p.station = cleanStationText(p.station || '');
+        p.station = cleanStationText(p.station || '', p.login);
       }
       return byCode;
     }
 
-    function mergePayload(body) {
+    function mergePayload(body, meta) {
       try {
-        if (typeof body !== 'string' || body.length > 4e6 || !/^\s*[\[{]/.test(body)) return;
-        const j = JSON.parse(body);
+        let text = body;
+        if (typeof text !== 'string') {
+          if (text && typeof text === 'object') text = JSON.stringify(text);
+          else return;
+        }
+        if (text.length > 4e6 || !/^\s*[\[{]/.test(text)) {
+          if (meta) {
+            identityDebug.lastStatus = (meta || '') + ' not-json';
+            identityDebug.lastBytes = text.length;
+          }
+          return;
+        }
+        const j = JSON.parse(text);
+        const before = Object.keys(byLoginNames).length;
         harvestIdentities(j);
+        const after = Object.keys(byLoginNames).length;
+        if (meta) {
+          identityDebug.lastStatus = meta + (after > before ? ' +' + (after - before) + ' names' : ' 0 new');
+          identityDebug.lastBytes = text.length;
+          identityDebug.lastOk = after > 0;
+          identityDebug.harvested = after;
+        }
         const byCode = applyNamesToBoard(scrapeRoster());
-        if (Object.keys(byCode).length) saveRoster(byCode, byLoginNames);
-      } catch (e) { /* ignore */ }
+        if (Object.keys(byCode).length || after) saveRoster(byCode, byLoginNames);
+      } catch (e) {
+        if (meta) identityDebug.lastStatus = meta + ' parse-error';
+      }
     }
 
     function installNetHook() {
+      const win = pageWindow();
       try {
-        const of = window.fetch;
+        const of = win.fetch;
         if (of && !of.__mem3Andon) {
           const patched = function () {
             const a = arguments;
+            const url = typeof a[0] === 'string' ? a[0] : (a[0] && a[0].url) || '';
             return of.apply(this, a).then(function (r) {
               try {
                 r.clone()
                   .text()
-                  .then(mergePayload)
+                  .then(function (t) {
+                    mergePayload(t, /get_employee_roster|read_assignments/i.test(String(url)) ? 'hook-roster' : 'hook');
+                  })
                   .catch(function () {});
               } catch (e) { /* ignore */ }
               return r;
             });
           };
           patched.__mem3Andon = true;
-          window.fetch = patched;
+          win.fetch = patched;
         }
       } catch (e) { /* ignore */ }
       try {
-        const proto = XMLHttpRequest.prototype;
-        if (!proto.__mem3Andon) {
+        const proto = win.XMLHttpRequest && win.XMLHttpRequest.prototype;
+        if (proto && !proto.__mem3Andon) {
           const oo = proto.open;
           proto.open = function (m, u) {
             this.__mem3Url = u;
@@ -730,8 +839,8 @@
               try {
                 if (!this.responseType || this.responseType === 'text' || this.responseType === '' || this.responseType === 'json') {
                   const payload =
-                    this.responseType === 'json' ? JSON.stringify(this.response) : this.responseText;
-                  mergePayload(payload);
+                    this.responseType === 'json' ? this.response : this.responseText;
+                  mergePayload(payload, /get_employee_roster|read_assignments/i.test(String(this.__mem3Url || '')) ? 'xhr-roster' : 'xhr');
                 }
               } catch (e) { /* ignore */ }
             });
@@ -743,27 +852,60 @@
     }
 
     function loadEmployeeRoster() {
+      const win = pageWindow();
+      const url = '/api/v1/get_employee_roster';
+      const body = JSON.stringify({ whid: WAREHOUSE });
+      identityDebug.lastStatus = 'fetching…';
+      const done = function (text, label) {
+        mergePayload(text, label || 'roster-post');
+        scrapeProductivityTips();
+      };
       try {
-        fetch('/api/v1/get_employee_roster', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ whid: WAREHOUSE }),
-        })
+        win
+          .fetch(url, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: body,
+          })
           .then(function (r) {
+            identityDebug.lastStatus = 'roster HTTP ' + r.status;
             return r.text();
           })
           .then(function (text) {
-            mergePayload(text);
+            done(text, 'roster-post');
           })
-          .catch(function () {});
-      } catch (e) { /* ignore */ }
+          .catch(function (err) {
+            identityDebug.lastStatus = 'roster fetch fail';
+            // Fallback: GM_xhr (may still work with cookies on some browsers)
+            try {
+              GM_xmlhttpRequest({
+                method: 'POST',
+                url: location.origin + url,
+                headers: { 'Content-Type': 'application/json' },
+                data: body,
+                onload: function (res) {
+                  identityDebug.lastStatus = 'gm-roster HTTP ' + res.status;
+                  done(res.responseText || '', 'gm-roster');
+                },
+                onerror: function () {
+                  identityDebug.lastStatus = 'gm-roster fail';
+                },
+              });
+            } catch (e2) {
+              identityDebug.lastStatus = 'roster unavailable';
+            }
+          });
+      } catch (e) {
+        identityDebug.lastStatus = 'roster threw';
+      }
     }
 
     function tick() {
       if (!document.body) return;
+      scrapeProductivityTips();
       const byCode = applyNamesToBoard(scrapeRoster());
-      if (Object.keys(byCode).length) saveRoster(byCode, byLoginNames);
+      if (Object.keys(byCode).length || Object.keys(byLoginNames).length) saveRoster(byCode, byLoginNames);
 
       const R = loadRoster();
       const n = Object.keys(byCode).length || Object.keys(R.byCode || {}).length;
@@ -776,7 +918,7 @@
         pill.id = 'mem3-andon-ct-pill';
         pill.style.cssText =
           'position:fixed;bottom:12px;left:12px;z-index:999999;background:#1b2330;color:#eee;' +
-          'border:2px solid #ff9900;border-radius:6px;padding:8px 10px;font:12px Arial;max-width:320px';
+          'border:2px solid #ff9900;border-radius:6px;padding:8px 10px;font:12px Arial;max-width:340px';
         document.body.appendChild(pill);
       }
       pill.innerHTML =
@@ -785,17 +927,20 @@
         '<br>' +
         (onAssignments ? '' : '<span style="color:#f90">Open /MEM3/assignments</span><br>') +
         n +
-        ' stations · ' +
+        ' stations · <b style="color:' +
+        (named ? '#8f8' : '#f66') +
+        '">' +
         named +
-        ' names → AVA' +
+        ' names</b> → AVA' +
         '<br><span style="color:#9ab">anchors ' +
         lastScrape.anchors +
         ' · station ' +
         lastScrape.withStation +
-        ' · named ' +
-        (lastScrape.withName || 0) +
+        ' · ' +
+        escHtml(identityDebug.lastStatus || 'roster idle') +
         '</span>' +
         '<br><button type="button" id="mem3-andon-ct-debug" style="margin-top:4px;cursor:pointer">Copy debug</button> ' +
+        '<button type="button" id="mem3-andon-ct-reload-names" style="margin-top:4px;cursor:pointer">Reload names</button> ' +
         '<button type="button" id="mem3-andon-ct-share" style="margin-top:4px;cursor:pointer">Copy install link</button>';
       const btn = pill.querySelector('#mem3-andon-ct-debug');
       if (btn) {
@@ -807,6 +952,11 @@
               const p = cur.byCode[k];
               return k + ' → ' + (p.name ? p.name + ' / ' : '') + p.login + ' | ' + (p.station || '');
             });
+          const nameSample = Object.keys(cur.byLogin || {})
+            .slice(0, 12)
+            .map(function (k) {
+              return k + ' → ' + cur.byLogin[k];
+            });
           const payload = {
             script: SCRIPT_LABEL,
             version: VERSION,
@@ -814,12 +964,14 @@
             url: location.href,
             onAssignments: onAssignments,
             scrape: lastScrape,
+            identity: identityDebug,
             rosterStations: Object.keys(cur.byCode || {}).length,
             namedLogins: Object.keys(cur.byLogin || {}).length,
+            nameSample: nameSample,
             rosterTs: cur.ts ? fmtWhen(cur.ts) : null,
             installUrl: SCRIPT_UPDATE_URL,
             sample: sample,
-            tip: 'anchors should be > 0 on Assignments. If anchors is 0, the board login links were not found.',
+            tip: 'namedLogins must be > 0. Click Reload names on Assignments. Keep Productivity Panel running if roster API is blocked.',
           };
           copyText(JSON.stringify(payload, null, 2)).then(function () {
             btn.textContent = 'Copied';
@@ -827,6 +979,16 @@
               btn.textContent = 'Copy debug';
             }, 1200);
           });
+        };
+      }
+      const reload = pill.querySelector('#mem3-andon-ct-reload-names');
+      if (reload) {
+        reload.onclick = function () {
+          reload.textContent = 'Loading…';
+          loadEmployeeRoster();
+          setTimeout(function () {
+            tick();
+          }, 1500);
         };
       }
       const share = pill.querySelector('#mem3-andon-ct-share');
@@ -845,6 +1007,7 @@
     installNetHook();
     loadEmployeeRoster();
     setTimeout(loadEmployeeRoster, 4000);
+    setInterval(loadEmployeeRoster, 60 * 1000);
     startSilentUpdates();
     setInterval(tick, 2500);
     tick();
@@ -1353,7 +1516,7 @@
         };
       }),
       sampleRoster: sampleRoster,
-      tip: 'Names are Last, First only (no UPH/IDLE). Keep CT Assignments open so the roster API can fill names.',
+      tip: 'If namedLogins is 0: reinstall THIS script on Control Tower Assignments too, click Reload names, leave Productivity Panel running.',
     };
   }
 
@@ -1419,6 +1582,9 @@
         '<div style="flex:0 0 auto;background:#a33;padding:3px 6px;font-size:10px">CT roster stale — keep <a href="' +
         CT_URL +
         '" target="_blank" style="color:#fff">Assignments</a> open.</div>';
+    } else if (matched && !named) {
+      body +=
+        '<div style="flex:0 0 auto;background:#665200;padding:3px 6px;font-size:10px">Logins matched, but <b>0 names</b> — reinstall script on CT Assignments and click <b>Reload names</b>.</div>';
     }
 
     if (!rows.length) {
