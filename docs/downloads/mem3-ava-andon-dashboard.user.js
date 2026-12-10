@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.4.6
+// @version      3.4.7
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @description  One-screen AVA Observer andon analytics (separate Odd/Even side tiles + oldest list) with name/login/station from Control Tower. Sized for 150% scale.
@@ -38,7 +38,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.4.6';
+  const VERSION = '3.4.7';
   const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -1191,7 +1191,15 @@
     return String(t || '')
       .replace(/^I HAVE /i, '')
       .replace(/^I NEED /i, '')
+      .replace(/\s*\([^)]*\)\s*$/, '')
       .slice(0, 22);
+  }
+
+  function shortStation(r) {
+    if (r && r.key) return String(r.key);
+    const fromAva = avaKey(r && r.station);
+    if (fromAva) return fromAva;
+    return String((r && r.station) || '—').replace(/^ws-[A-Z0-9]+-/i, '').slice(0, 12);
   }
 
   function lineStats(enriched) {
@@ -1309,20 +1317,27 @@
   }
 
   function miniChip(r) {
+    const st = shortStation(r);
+    const typ = shortType(r.type) || 'Andon';
+    const dur = fmtOpen(r.openMs).replace(/ (\d+)s/, '');
+    const who = (r.name ? r.name + ' / ' : '') + (r.login || 'UNASSIGNED');
     return (
       '<div title="' +
-      escHtml((r.name ? r.name + ' / ' : '') + (r.login || 'UNASSIGNED') + ' · ' + r.type + ' · ' + r.station) +
-      '" style="display:flex;align-items:center;gap:4px;background:' +
+      escHtml(who + ' · ' + st + ' · ' + (r.type || '') + ' · ' + dur) +
+      '" style="background:' +
       r.tier.bg +
       ';border-left:3px solid ' +
       r.tier.border +
-      ';border-radius:4px;padding:2px 5px;margin:0 0 3px 0;min-width:0">' +
-      '<div style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;font-size:10px">' +
-      escHtml(shortName(r)) +
-      (r.login && r.name ? ' · ' + escHtml(r.login.slice(0, 10)) : '') +
-      '</div>' +
-      '<div style="flex-shrink:0;font-weight:800;font-size:10px">' +
-      fmtOpen(r.openMs).replace(/ (\d+)s/, '') +
+      ';border-radius:4px;padding:3px 5px;margin:0 0 3px 0;min-width:0">' +
+      '<div style="display:flex;align-items:baseline;justify-content:space-between;gap:4px">' +
+      '<span style="font-weight:800;font-size:10px;white-space:nowrap">' +
+      escHtml(st) +
+      '</span>' +
+      '<span style="flex-shrink:0;font-weight:800;font-size:10px;white-space:nowrap">' +
+      dur +
+      '</span></div>' +
+      '<div style="margin-top:1px;font-size:9px;font-weight:700;color:#ffe0b0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+      escHtml(typ) +
       '</div></div>'
     );
   }
