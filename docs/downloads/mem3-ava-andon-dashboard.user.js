@@ -1,26 +1,32 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon Dashboard
 // @namespace    mem3-andon-tracker
-// @version      3.1.1
+// @version      3.2.0
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js
-// @description  AVA Observer andon board in the empty layout column, with who/what/when from Control Tower. Keep CT Assignments open. Copy debug included.
+// @description  AVA Observer andon board in the empty layout column, with who/what/when from Control Tower. Keep CT Assignments open. Copy debug included. Checks main for updates like the Productivity Panel.
 // @author       abelrigm
 // @match        https://prod-na.ava.robotics.amazon.dev/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/*
 // @match        https://beta.control-tower.meta.amazon.dev/MEM3/assignments*
 // @match        https://control-tower.meta.amazon.dev/MEM3/*
 // @match        https://control-tower.meta.amazon.dev/MEM3/assignments*
+// @connect      raw.githubusercontent.com
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_setClipboard
+// @grant        GM_xmlhttpRequest
+// @grant        GM_openInTab
 // @run-at       document-idle
 // ==/UserScript==
 
 /*
   Keep Control Tower → MEM3 → Assignments open in another tab (same browser profile).
   Disable the older "MEM3 AVA Andon ↔ Control Tower Matcher".
+
+  Share / install from the raw main URL (same as @updateURL). Installed copies
+  poll that file every 5 minutes and prompt when @version on main is newer.
 
   AVA mounts into the empty Observer column:
     #root … div:nth-of-type(3) > div.col  (the col that is only &nbsp;)
@@ -29,7 +35,13 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.1.1';
+  const VERSION = '3.2.0';
+  const SCRIPT_LABEL = 'MEM3 AVA Andon Dashboard';
+  const SCRIPT_UPDATE_URL =
+    'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon-dashboard.user.js';
+  const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
+  const UPDATE_PROMPT_ID = 'mem3-andon-update-prompt';
+  let promptedUpdateVer = '';
   const TZ = 'America/Chicago';
   const CT_URL = 'https://beta.control-tower.meta.amazon.dev/MEM3/assignments';
   const isAVA = /ava\.robotics/.test(location.host);
@@ -168,6 +180,155 @@
         ta.remove();
       }
     });
+  }
+
+  /* ===== Silent update check (same idea as Productivity Panel) ===== */
+  function scriptVersionNewer(remote, local) {
+    const parts = function (v) {
+      return String(v || '')
+        .trim()
+        .split(/[^\d]+/)
+        .map(function (n) {
+          return parseInt(n, 10) || 0;
+        });
+    };
+    const a = parts(remote);
+    const b = parts(local);
+    const n = Math.max(a.length, b.length);
+    for (let i = 0; i < n; i++) {
+      const x = a[i] || 0;
+      const y = b[i] || 0;
+      if (x > y) return true;
+      if (x < y) return false;
+    }
+    return false;
+  }
+
+  function openScriptInstall() {
+    if (typeof GM_openInTab === 'function') {
+      GM_openInTab(SCRIPT_UPDATE_URL, { active: true });
+      return;
+    }
+    window.open(SCRIPT_UPDATE_URL, '_blank');
+  }
+
+  function updateStep(text, highlight) {
+    const item = document.createElement('li');
+    item.textContent = text;
+    item.style.cssText =
+      'margin:0 0 10px 0; line-height:1.4;' +
+      (highlight
+        ? 'background:#3d2e00; border:2px solid #d29922; border-radius:8px; padding:10px 12px; font-weight:800; font-size:16px;'
+        : 'font-weight:650;');
+    return item;
+  }
+
+  function showUpdatePrompt(remote) {
+    if (!document.body) {
+      setTimeout(function () {
+        showUpdatePrompt(remote);
+      }, 500);
+      return;
+    }
+    let overlay = document.getElementById(UPDATE_PROMPT_ID);
+    if (overlay) {
+      const verEl = overlay.querySelector('[data-ver]');
+      if (verEl) verEl.textContent = remote;
+      return;
+    }
+    overlay = document.createElement('div');
+    overlay.id = UPDATE_PROMPT_ID;
+    overlay.style.cssText =
+      'position:fixed; inset:0; z-index:2147483646; background:rgba(0,0,0,0.55); ' +
+      'display:flex; align-items:center; justify-content:center; ' +
+      'font-family:Segoe UI,system-ui,sans-serif; color:#ffffff;';
+    const card = document.createElement('div');
+    card.style.cssText =
+      'width:min(560px, calc(100% - 24px)); background:#161b22; ' +
+      'border:1px solid #8b949e; border-radius:12px; padding:18px;';
+    const title = document.createElement('div');
+    title.textContent = 'Stop. Do these steps in order.';
+    title.style.cssText = 'font-size:20px; font-weight:800;';
+    const note = document.createElement('div');
+    note.style.cssText = 'font-size:15px; font-weight:650; color:#ffffff; margin-top:8px;';
+    note.appendChild(document.createTextNode(SCRIPT_LABEL + ': you have version ' + VERSION + '. Version '));
+    const verEl = document.createElement('span');
+    verEl.setAttribute('data-ver', remote);
+    verEl.textContent = remote;
+    note.appendChild(verEl);
+    note.appendChild(document.createTextNode(' is ready. Do not skip the refresh.'));
+    const steps = document.createElement('ol');
+    steps.style.cssText = 'margin:14px 0 0; padding-left:22px; font-size:15px; color:#ffffff;';
+    steps.appendChild(updateStep('A new tab just opened. Click that tab.'));
+    steps.appendChild(
+      updateStep('On that tab, click Install. The button might say Update or Reinstall. Click it.')
+    );
+    steps.appendChild(updateStep('Come back to this tab. This is the screen you are looking at right now.'));
+    steps.appendChild(
+      updateStep('Refresh this screen. Click the round arrow at the top of the browser. Or press the F5 key.', true)
+    );
+    steps.appendChild(updateStep('Wait until the page finishes loading. Then you are done.'));
+    const warn = document.createElement('div');
+    warn.textContent = 'If you do not refresh this screen, nothing changed. You are still on the old script.';
+    warn.style.cssText = 'margin-top:4px; font-size:15px; font-weight:800; color:#d29922;';
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex; justify-content:flex-end; gap:8px; margin-top:16px;';
+    const later = document.createElement('button');
+    later.type = 'button';
+    later.textContent = 'Not now';
+    later.style.cssText =
+      'padding:8px 12px; border-radius:8px; cursor:pointer; color:#ffffff; ' +
+      'background:#0d1117; border:1px solid #8b949e; font:800 13px Segoe UI,system-ui,sans-serif;';
+    later.addEventListener('click', function () {
+      overlay.remove();
+    });
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.textContent = 'Open the update tab again';
+    go.style.cssText =
+      'padding:8px 12px; border-radius:8px; cursor:pointer; color:#ffffff; ' +
+      'background:#0d1117; border:1px solid #58a6ff; font:800 13px Segoe UI,system-ui,sans-serif;';
+    go.addEventListener('click', function () {
+      openScriptInstall();
+    });
+    row.appendChild(later);
+    row.appendChild(go);
+    card.appendChild(title);
+    card.appendChild(note);
+    card.appendChild(steps);
+    card.appendChild(warn);
+    card.appendChild(row);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    openScriptInstall();
+  }
+
+  function pullScriptUpdate() {
+    if (typeof GM_xmlhttpRequest !== 'function') return;
+    GM_xmlhttpRequest({
+      method: 'GET',
+      url: SCRIPT_UPDATE_URL + '?t=' + Date.now(),
+      timeout: 20000,
+      anonymous: false,
+      onload: function (r) {
+        const src = r.responseText || '';
+        if (r.status < 200 || r.status >= 400) return;
+        if (src.indexOf('==UserScript==') === -1) return;
+        if (src.indexOf('MEM3 AVA Andon Dashboard') === -1) return;
+        const m = /@version\s+(\S+)/.exec(src);
+        if (!m) return;
+        const remote = m[1];
+        if (remote === VERSION || !scriptVersionNewer(remote, VERSION)) return;
+        if (promptedUpdateVer === remote && document.getElementById(UPDATE_PROMPT_ID)) return;
+        promptedUpdateVer = remote;
+        showUpdatePrompt(remote);
+      },
+    });
+  }
+
+  function startSilentUpdates() {
+    pullScriptUpdate();
+    setInterval(pullScriptUpdate, SCRIPT_UPDATE_MS);
   }
 
   /* ========== CONTROL TOWER: build station → AA map ========== */
@@ -381,7 +542,8 @@
         ' · tables ' +
         lastScrape.tables +
         '</span>' +
-        '<br><button type="button" id="mem3-andon-ct-debug" style="margin-top:4px;cursor:pointer">Copy debug</button>';
+        '<br><button type="button" id="mem3-andon-ct-debug" style="margin-top:4px;cursor:pointer">Copy debug</button> ' +
+        '<button type="button" id="mem3-andon-ct-share" style="margin-top:4px;cursor:pointer">Copy install link</button>';
       const btn = pill.querySelector('#mem3-andon-ct-debug');
       if (btn) {
         btn.onclick = function () {
@@ -392,7 +554,7 @@
               return k + ' → ' + cur.byCode[k].login + ' | ' + (cur.byCode[k].station || '');
             });
           const payload = {
-            script: 'MEM3 AVA Andon Dashboard',
+            script: SCRIPT_LABEL,
             version: VERSION,
             side: 'control-tower',
             url: location.href,
@@ -400,6 +562,7 @@
             scrape: lastScrape,
             rosterStations: Object.keys(cur.byCode || {}).length,
             rosterTs: cur.ts ? fmtWhen(cur.ts) : null,
+            installUrl: SCRIPT_UPDATE_URL,
             sample: sample,
             tip: 'anchors should be > 0 on Assignments. If anchors is 0, the board login links were not found.',
           };
@@ -411,9 +574,21 @@
           });
         };
       }
+      const share = pill.querySelector('#mem3-andon-ct-share');
+      if (share) {
+        share.onclick = function () {
+          copyText(SCRIPT_UPDATE_URL).then(function () {
+            share.textContent = 'Link copied';
+            setTimeout(function () {
+              share.textContent = 'Copy install link';
+            }, 1200);
+          });
+        };
+      }
     }
 
     installNetHook();
+    startSilentUpdates();
     setInterval(tick, 2500);
     tick();
     return;
@@ -626,6 +801,7 @@
       Object.keys(roster.byCode || {}).length +
       '</span>' +
       '<button type="button" id="mem3-andon-copy" style="margin-left:auto;cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:4px;padding:3px 8px">Copy debug</button>' +
+      '<button type="button" id="mem3-andon-share" style="cursor:pointer;background:#000;color:#ff9900;border:1px solid #ff9900;border-radius:4px;padding:3px 8px">Copy install link</button>' +
       '</div>';
 
     if (!/\/observer/i.test(location.pathname)) {
@@ -714,10 +890,22 @@
         });
       };
     }
+    const share = host.querySelector('#mem3-andon-share');
+    if (share) {
+      share.onclick = function () {
+        copyText(SCRIPT_UPDATE_URL).then(function () {
+          share.textContent = 'Link copied';
+          setTimeout(function () {
+            share.textContent = 'Copy install link';
+          }, 1200);
+        });
+      };
+    }
 
     GM_setValue('avaHeartbeat', now());
   }
 
+  startSilentUpdates();
   setInterval(render, 2000);
   GM_addValueChangeListener('roster', function () {
     render();
