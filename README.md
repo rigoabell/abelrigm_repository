@@ -62,6 +62,29 @@ page then says the shared save is not connected yet.
 The page does not receive either token. After that, a drop replaces
 `docs/inventory/data/` and the next open of the desk reads that commit.
 
+## Deleter access
+
+LPN Deleter and the container deleter (AFT DeleteItems Auto Click) stay off
+until you grant the browser that asked. A grant lasts 5 hours from the moment
+you approve it. Granting one tool does not turn on the other.
+
+1. Add repository secret `ACCESS_ADMIN_SECRET`. Use a long passphrase, and do
+   not reuse the Admin page unlock. The page unlock is only a hash in
+   `docs/assets/config.js`.
+2. Run **Actions → Deploy inventory upload**. That publishes `worker/` and
+   stores the passphrase on the worker. The passphrase is not written into the
+   repository.
+3. Open **Admin**, unlock the page, then choose **Unlock grants** and enter
+   that passphrase.
+4. On Delete Items, the person enters their login and clicks **Request**.
+   Their row shows up on Admin. **Grant 5 hours** turns on that browser only.
+
+Requests and grants are saved as an encrypted file, `access/board.json`, on
+`main`. The scripts call `https://abelrigm-inventory.rigoabell2.workers.dev`.
+If that address changes, update `ACCESS_URL` in both deleter scripts. The
+Delete Items page has to be able to reach that address. Until the secret is
+stored, both tools stay off.
+
 ## Publish the site on GitHub Pages
 
 1. Merge this to `main`.

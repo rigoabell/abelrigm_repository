@@ -340,6 +340,21 @@ code {
 .admin-tile { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); font-weight: 700; color: var(--text); transition: box-shadow .15s ease, transform .12s ease, border-color .15s ease; }
 .admin-tile span { font-size: 22px; }
 .admin-tile:hover { box-shadow: var(--shadow-lg); transform: translateY(-2px); border-color: var(--ink-2); text-decoration: none; color: var(--text); }
+.access-card { margin-top: 20px; padding: 20px; }
+.access-card h3 { margin: 0; }
+#access-form { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+#access-form[hidden],
+#access-refresh[hidden],
+.access-list[hidden] { display: none; }
+#access-pass { flex: 1; min-width: 220px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; font-size: 15px; font-family: var(--font); }
+#access-pass:focus { border-color: var(--ink-2); box-shadow: 0 0 0 3px rgba(35,47,62,0.08); outline: none; }
+.access-message { color: var(--muted); font-size: 14px; min-height: 20px; margin: 12px 0 0; }
+.access-message.is-error { color: #c7511f; font-weight: 700; }
+.access-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.access-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.access-row strong { display: block; }
+.access-row p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.access-actions { display: flex; gap: 8px; flex-shrink: 0; }
 .admin-notes { margin-top: 20px; padding: 20px; }
 .admin-notes-head { display: flex; align-items: center; justify-content: space-between; }
 .admin-notes-head h3 { margin: 0; }

@@ -3,6 +3,7 @@
 #   CLOUDFLARE_API_TOKEN      Workers Scripts edit
 #   CLOUDFLARE_ACCOUNT_ID
 #   INVENTORY_GITHUB_TOKEN    fine-grained token, this repo only, Contents read and write
+#   ACCESS_ADMIN_SECRET       passphrase for granting deleter access (optional until you want grants)
 name: Deploy inventory upload
 
 on:
@@ -69,3 +70,14 @@ jobs:
             git commit -m "Point the inventory desk at the upload service."
             git push
           fi
+      - name: Store the deleter grant passphrase
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ACCESS_ADMIN_SECRET: ${{ secrets.ACCESS_ADMIN_SECRET }}
+        run: |
+          if [ -z "$ACCESS_ADMIN_SECRET" ]; then
+            echo "ACCESS_ADMIN_SECRET is not set. Deleter grants stay disconnected until you add it and run this workflow again."
+            exit 0
+          fi
+          printf '%s' "$ACCESS_ADMIN_SECRET" | npx --yes wrangler secret put ACCESS_ADMIN_SECRET

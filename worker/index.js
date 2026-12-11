@@ -1,4 +1,5 @@
 import { REPO } from "../docs/inventory/github-save.js";
+import { handleAccess } from "./access.js";
 import { publishInventory } from "./publish.js";
 
 const API = "https://api.github.com/repos/" + REPO;
@@ -9,6 +10,8 @@ export default {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return withCors(new Response(null, { status: 204 }));
     try {
+      const accessResponse = await handleAccess(request, env, url);
+      if (accessResponse) return withCors(accessResponse);
       if (request.method === "GET" && url.pathname === "/health") return withCors(Response.json({ ok: true }));
       if (request.method === "POST" && url.pathname === "/blob") return withCors(await forwardBlob(request, env));
       if (request.method === "POST" && url.pathname === "/commit") return withCors(await commitUpload(request, env));
@@ -84,7 +87,7 @@ async function readJson(response) {
 function withCors(response) {
   const headers = new Headers(response.headers);
   headers.set("Access-Control-Allow-Origin", "*");
-  headers.set("Access-Control-Allow-Headers", "Content-Type");
+  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
   headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   return new Response(response.body, { status: response.status, headers });
 }

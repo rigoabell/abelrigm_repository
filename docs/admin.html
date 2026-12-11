@@ -65,6 +65,20 @@
             <a class="admin-tile" data-admin-link="pageslive" target="_blank" rel="noopener"><span>&#128640;</span>Live site</a>
           </div>
 
+          <div id="access-card" class="access-card card">
+            <div class="admin-notes-head">
+              <h3>Deleter access</h3>
+              <button id="access-refresh" class="btn btn-outline btn-sm" type="button" hidden>Refresh</button>
+            </div>
+            <p class="notes-hint">LPN Deleter and the container deleter stay off until you grant the browser that asked. A grant lasts 5 hours. Use a long passphrase that is not the page unlock above. It is checked by the access service and is not stored in this repository.</p>
+            <form id="access-form" autocomplete="off">
+              <input id="access-pass" type="password" placeholder="Grant passphrase" autocomplete="current-password" />
+              <button type="submit" class="btn btn-primary">Unlock grants</button>
+            </form>
+            <p id="access-message" class="access-message"></p>
+            <div id="access-list" class="access-list" hidden></div>
+          </div>
+
           <div class="admin-notes card">
             <div class="admin-notes-head">
               <h3>Private notes</h3>
