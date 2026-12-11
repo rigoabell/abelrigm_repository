@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MEM3 AVA Andon
 // @namespace    mem3-andon-tracker
-// @version      3.8.1
+// @version      3.8.2
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-ava-andon.user.js
 // @description  Tracks AVA andons with CT who/station matching, Odd/Even live board, and master-written Day/Night SharePoint shift logs.
@@ -52,7 +52,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '3.8.1';
+  const VERSION = '3.8.2';
   const SCRIPT_LABEL = 'MEM3 Andon Tracker';
   // "Last,First" or "Last, First" (optional trailing junk stripped).
   const PERSON_NAME_RE = /^[A-Za-z][A-Za-z'`. -]*,\s*[A-Za-z][A-Za-z'`. -]*$/;
@@ -819,44 +819,64 @@
   }
 
   function becomeMaster() {
-    const typed = window.prompt('Enter master password to write AVA Record for this shift:', '');
+    let typed;
+    try {
+      typed = window.prompt('Enter master password to write AVA Record for this shift:', '');
+    } catch (e) {
+      return Promise.resolve({
+        ok: false,
+        error: 'Browser blocked the password prompt. Allow prompts for this site, or try again.',
+      });
+    }
     if (typed == null) return Promise.resolve({ ok: false, cancelled: true });
     if (String(typed) !== MASTER_PASSWORD) {
       window.alert('Wrong password.');
       return Promise.resolve({ ok: false, error: 'bad password' });
     }
-    return resolveSpAlias().then(function (alias) {
-      const session = {
-        sessionId: newMasterSessionId(),
-        alias: alias,
-        claimedAt: now(),
-      };
-      saveMasterSession(session);
-      return writeMasterLock(session)
-        .then(function () {
-          // Re-read to win races: only the last writer keeps master.
-          return fetchRemoteMaster();
-        })
-        .then(function (remote) {
-          if (!remote || remote.sessionId !== session.sessionId) {
-            clearMasterSession();
-            return {
-              ok: false,
-              error: 'Lost master race to ' + ((remote && remote.alias) || 'another user'),
-            };
-          }
-          applyMasterState(remote);
-          lastMasterHeartbeatAt = now();
-          lastShiftSyncAt = 0;
-          return syncShiftToSharePoint(true).then(function (info) {
-            return {
-              ok: true,
-              alias: session.alias,
-              sync: info,
-            };
+    return resolveSpAlias()
+      .then(function (alias) {
+        const session = {
+          sessionId: newMasterSessionId(),
+          alias: alias,
+          claimedAt: now(),
+        };
+        saveMasterSession(session);
+        return writeMasterLock(session)
+          .then(function () {
+            // Re-read to win races: only the last writer keeps master.
+            return fetchRemoteMaster();
+          })
+          .then(function (remote) {
+            if (!remote || remote.sessionId !== session.sessionId) {
+              clearMasterSession();
+              return {
+                ok: false,
+                error: 'Lost master race to ' + ((remote && remote.alias) || 'another user'),
+              };
+            }
+            applyMasterState(remote);
+            lastMasterHeartbeatAt = now();
+            lastShiftSyncAt = 0;
+            return syncShiftToSharePoint(true).then(function (info) {
+              return {
+                ok: true,
+                alias: session.alias,
+                sync: info,
+              };
+            });
           });
-        });
-    });
+      })
+      .catch(function (err) {
+        clearMasterSession();
+        const msg = err && err.message ? String(err.message) : String(err || 'SharePoint write failed');
+        const denied = /\b403\b|\b401\b|access denied|forbidden/i.test(msg);
+        return {
+          ok: false,
+          error: denied
+            ? 'SharePoint blocked the write (no access to AVA Record). Ask abelrigm to share that folder with edit rights.'
+            : 'Could not become master: ' + msg.slice(0, 180),
+        };
+      });
   }
 
   function masterStatusLabel() {
@@ -2461,24 +2481,35 @@
       become.onclick = function () {
         become.disabled = true;
         become.textContent = '…';
-        becomeMaster().then(function (res) {
-          if (res && res.cancelled) {
-            become.textContent = weAreMaster ? 'Reclaim' : 'Master';
-            become.disabled = false;
-            return;
-          }
-          if (!res || !res.ok) {
-            become.textContent = 'Fail';
+        becomeMaster()
+          .then(function (res) {
+            if (res && res.cancelled) {
+              become.textContent = weAreMaster ? 'Reclaim' : 'Master';
+              become.disabled = false;
+              return;
+            }
+            if (!res || !res.ok) {
+              become.textContent = 'Fail';
+              if (res && res.error && res.error !== 'bad password') {
+                window.alert(res.error);
+              }
+              setTimeout(function () {
+                render();
+              }, 1200);
+              return;
+            }
+            become.textContent = 'You';
             setTimeout(function () {
               render();
-            }, 1000);
-            return;
-          }
-          become.textContent = 'You';
-          setTimeout(function () {
-            render();
-          }, 800);
-        });
+            }, 800);
+          })
+          .catch(function (err) {
+            become.textContent = 'Fail';
+            window.alert('Could not become master: ' + (err && err.message ? err.message : String(err)));
+            setTimeout(function () {
+              render();
+            }, 1200);
+          });
       };
     }
     const saveShift = host.querySelector('#mem3-andon-save-shift');
