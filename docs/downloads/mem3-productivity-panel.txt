@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Productivity Panel
 // @namespace    https://mem3.amazon.local/
-// @version      1.12.22
+// @version      1.12.23
 // @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js
 // @description  Shows each associate's Primary Grading rate, plus total work time and idle time from FCLM Time Details, for each side and the total.
@@ -39,7 +39,7 @@
 
     const WAREHOUSE = 'MEM3';
     const SCRIPT_LABEL = 'Productivity Panel';
-    const SCRIPT_VERSION = '1.12.22';
+    const SCRIPT_VERSION = '1.12.23';
     const SCRIPT_UPDATE_URL = 'https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/mem3-productivity-panel.user.js';
     const SCRIPT_UPDATE_MS = 5 * 60 * 1000;
     const UPDATE_PROMPT_ID = 'mem3-update-prompt';
@@ -9375,6 +9375,8 @@
     const LEAVING_SHARE_URL = 'https://extendsclass.com/api/json-storage/bin/edfeccc';
     let leavingShareChain = Promise.resolve();
     let leavingShareError = '';
+    let sharedLeavingDoc = null;
+    let sharedLeavingAt = 0;
     let leavingStop = false;
     let leavingBusy = false;
     let leavingHeld = false;
@@ -10076,6 +10078,7 @@
     function publishLeavingOnce(localDoc, attempt, dropHistory) {
         return readSharedLeaving().then(function (remote) {
             const now = new Date();
+            noteSharedLeaving(remote);
             pruneLeaving(remote, now);
             const local = pruneLeaving(mergeLeaving(localDoc, loadLeaving()), now);
             const merged = pruneLeaving(mergeLeaving(local, remote), now);
@@ -10087,6 +10090,7 @@
             if (leavingBody(merged) === leavingBody(remote)) {
                 merged.rev = base;
                 saveLeavingLocal(merged);
+                noteSharedLeaving(merged);
                 return merged;
             }
             merged.rev = base + 1;
@@ -10109,6 +10113,7 @@
                     }
                     checked.rev = after.rev || merged.rev;
                     saveLeavingLocal(checked);
+                    noteSharedLeaving(checked);
                     return checked;
                 });
             });
@@ -10604,6 +10609,78 @@
             rows: (doc.shifts && doc.shifts[id]) || [],
             activity: (doc.activity && doc.activity[id]) || [],
             runs: (doc.runs && doc.runs[id]) || []
+        };
+    }
+
+    function noteSharedLeaving(doc) {
+        if (!doc || !doc.shifts) return;
+        try {
+            sharedLeavingDoc = JSON.parse(JSON.stringify(doc));
+        } catch (e) {
+            sharedLeavingDoc = doc;
+        }
+        sharedLeavingAt = Date.now();
+    }
+
+    function sharedLeavingRow(row, now) {
+        if (!sharedLeavingDoc || !row || !row.id) return null;
+        const rows = (sharedLeavingDoc.shifts && sharedLeavingDoc.shifts[shiftId(now)]) || [];
+        for (let i = 0; i < rows.length; i++) {
+            if (rows[i] && rows[i].id === row.id) return rows[i];
+        }
+        return null;
+    }
+
+    function recordedBy(doc, row, now) {
+        if (row && row.markedBy) return String(row.markedBy).trim().toLowerCase();
+        const events = ((doc && doc.activity && doc.activity[shiftId(now)]) || []).slice().reverse();
+        for (let i = 0; i < events.length; i++) {
+            const event = events[i];
+            if (!event || event.who !== (row && row.login)) continue;
+            if (event.action === 'mark' || event.action === 'update' || event.action === 'same') return event.by || '';
+        }
+        return '';
+    }
+
+    function earlyOutSaved(row, now) {
+        const remote = sharedLeavingRow(row, now);
+        if (!remote || !row) return false;
+        return remote.status === row.status && remote.said === row.said &&
+            (remote.markedAtMs || 0) === (row.markedAtMs || 0);
+    }
+
+    function earlyOutShareLabel(row, now) {
+        if (!sharedLeavingDoc) {
+            if (leavingShareError) return 'Only on this computer. ' + leavingShareError;
+            return 'Checking the shared document.';
+        }
+        return earlyOutSaved(row, now) ? 'On the shared document.' : 'Only on this computer.';
+    }
+
+    function earlyOutDebug(row) {
+        const now = new Date();
+        const doc = loadLeaving();
+        const remote = sharedLeavingRow(row, now);
+        return {
+            script: 'Leaving Early',
+            version: SCRIPT_VERSION,
+            at: now.toISOString(),
+            shiftId: shiftId(now),
+            login: row ? row.login : '',
+            said: row ? row.said : '',
+            status: row ? row.status : '',
+            station: row ? (row.station || '') : '',
+            recordedBy: recordedBy(doc, row, now),
+            onThisComputer: true,
+            savedToDocument: earlyOutSaved(row, now),
+            documentStatus: remote ? (remote.status || '') : '',
+            documentSaid: remote ? (remote.said || '') : '',
+            documentRev: sharedLeavingDoc ? (sharedLeavingDoc.rev || 0) : null,
+            localRev: doc.rev || 0,
+            documentReadAt: sharedLeavingAt ? new Date(sharedLeavingAt).toISOString() : '',
+            shareOn: leavingShareOn(),
+            shareError: leavingShareError,
+            row: row || null
         };
     }
 
@@ -12043,10 +12120,41 @@
                 });
                 const label = document.createElement('div');
                 label.textContent = leavingLine(row);
-                label.style.cssText = 'font-size:12px; font-weight:650; white-space:pre-wrap;';
+                label.style.cssText = 'flex:1 1 auto; font-size:12px; font-weight:650; white-space:pre-wrap;';
+                const side = document.createElement('div');
+                side.style.cssText = 'flex:0 0 auto; display:flex; flex-direction:column; align-items:flex-end; gap:4px;';
+                const state = document.createElement('div');
+                state.textContent = earlyOutShareLabel(row, now);
+                state.style.cssText = 'font-size:11px; font-weight:700; text-align:right; color:' +
+                    (earlyOutSaved(row, now) ? '#3fb950' : '#d29922') + ';';
+                const copyOne = document.createElement('button');
+                copyOne.type = 'button';
+                copyOne.textContent = 'Copy debug';
+                copyOne.style.cssText = 'padding:4px 8px; border-radius:6px; border:1px solid #58a6ff; background:#0d1117; ' +
+                    'color:#fff; font:800 11px Segoe UI,system-ui,sans-serif; cursor:pointer;';
+                copyOne.addEventListener('click', function (event) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const current = loadLeaving();
+                    const rows = shiftRows(current, new Date());
+                    let live = row;
+                    for (let n = 0; n < rows.length; n++) {
+                        if (rows[n] && rows[n].id === row.id) live = rows[n];
+                    }
+                    copyText(JSON.stringify(earlyOutDebug(live), null, 2)).then(function () {
+                        copyOne.textContent = 'Copied';
+                        setTimeout(function () { copyOne.textContent = 'Copy debug'; }, 1200);
+                    }).catch(function () {
+                        copyOne.textContent = 'Copy failed';
+                        setTimeout(function () { copyOne.textContent = 'Copy debug'; }, 1500);
+                    });
+                });
+                side.appendChild(state);
+                side.appendChild(copyOne);
                 line.appendChild(clear);
                 line.appendChild(listPhoto(row.login));
                 line.appendChild(label);
+                line.appendChild(side);
                 list.appendChild(line);
             }
         }
@@ -12481,6 +12589,7 @@
             const doc = loadLeaving();
             const markedStation = stationForLogin(who);
             const result = addLeaving(doc, who, saidMin, markedStation, now);
+            if (result.row) result.row.markedBy = actor;
             if (result.updated) {
                 recordActivity(doc, actor, 'updated ' + who + ' to leave at ' + result.row.said, now, {
                     action: 'update', who: who, said: result.row.said

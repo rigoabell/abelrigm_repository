@@ -9,7 +9,8 @@ const patched = src.replace(
         addLeaving, saveLeaving, loadLeaving, clearMarkedLeave, shiftId,
         mergeLeaving, enableLeavingShare, publishLeaving, pullLeaving, whenLeavingShared,
         activityLine, leavingLine, leavingQuarterCounts, loginFromWelcome, restoreLatestMarks,
-        addNote, clearNote, saveNotes, loadNotes, pullNotes, whenNotesShared, mergeNotes, openNotes, noteLine
+        addNote, clearNote, saveNotes, loadNotes, pullNotes, whenNotesShared, mergeNotes, openNotes, noteLine,
+        earlyOutDebug
     };
 })();`
 );
@@ -126,6 +127,19 @@ a.saveLeaving(docA);
 await finish(a.whenLeavingShared());
 assert.equal(waiting.length, 0);
 assert.equal(marked.row.said, "02:00 PM");
+const mine = a.loadLeaving().shifts[a.shiftId(now)].find((item) => item.login === "brndbo");
+const debugRow = a.earlyOutDebug(mine);
+assert.equal(debugRow.savedToDocument, true);
+assert.equal(debugRow.login, "brndbo");
+assert.equal(debugRow.said, "02:00 PM");
+assert.equal(debugRow.onThisComputer, true);
+assert.equal(a.earlyOutDebug({
+    id: "missing-01:00 PM",
+    login: "missing",
+    said: "01:00 PM",
+    status: "said",
+    markedAtMs: 1
+}).savedToDocument, false);
 
 const seen = await finish(b.pullLeaving());
 const sharedRev = JSON.parse(gist.text).rev;
