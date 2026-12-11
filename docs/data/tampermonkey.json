@@ -319,6 +319,17 @@
     "downloadName": "FCLM Function Rollup Shift Value Table (abelrigm).txt"
   },
   {
+    "id": "fclm-hide-deprecation-stripe",
+    "name": "FCLM Hide Deprecation Stripe (abelrigm)",
+    "category": "FCLM",
+    "summary": "Remove the stripe that says to bookmark a regional FCLM endpoint.",
+    "detail": "Deletes the stripe that says to bookmark the IAD, DUB, or NRT endpoint because fclm-portal.amazon.com will be deprecated in early 2027. The Is FCLM Down link on that stripe goes with it. The stripe is removed again if the page puts it back.",
+    "version": "1.0.0",
+    "runsOn": "fclm-portal.amazon.com, fclm-portal-iad.iad.proxy.amazon.com, fclm-portal-dub.dub.proxy.amazon.com, fclm-portal-nrt.nrt.proxy.amazon.com",
+    "file": "downloads/fclm-hide-deprecation-stripe.txt",
+    "downloadName": "FCLM Hide Deprecation Stripe (abelrigm).txt"
+  },
+  {
     "id": "fclm-hide-is-it-down-banners",
     "name": "FCLM Hide Is-It-Down Banners (abelrigm)",
     "category": "FCLM",
