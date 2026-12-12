@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         FCLM Condense Direct Rows (abelrigm)
 // @namespace    https://github.com/rigoabell/abelrigm_repository
-// @version      1.0.4
-// @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Hide or show the clocked-in rows.
+// @version      1.0.5
+// @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Hide or show the clocked-in rows. Blocks the page when Whomst edited is also on.
 // @author       abelrigm
 // @match        *://fclm-portal.amazon.com/*
 // @match        *://*.fclm-portal.amazon.com/*
@@ -829,12 +829,6 @@
     return String((doc && doc.URL) || '');
   }
 
-  function pageWantsDebug(doc) {
-    if (!doc || !doc.querySelector) return false;
-    if (/timeDetails|ppaTimeDetails/i.test(pageHref(doc))) return true;
-    return !!doc.querySelector('table.ganttChart, table[class*="gantt"], tr.function-seg, tr.clock-seg, tr[class*="function-seg"], tr[class*="clock-seg"]');
-  }
-
   function describeChart(cell) {
     if (!cell) return '(no chart cell)';
     var nodes = list(cell.querySelectorAll('div, span, img, p, .time-segment'));
@@ -900,7 +894,7 @@
   }
 
   function debugReport(doc) {
-    var lines = ['FCLM Condense Direct Rows debug 1.0.4'];
+    var lines = ['FCLM Condense Direct Rows debug 1.0.5'];
     lines.push('url: ' + pageHref(doc));
     lines.push('title: ' + clip(doc && doc.title, 160));
     legendLines(doc).forEach(function (line) { lines.push(line); });
@@ -950,55 +944,102 @@
     return lines.join('\n');
   }
 
-  function copyText(doc, text) {
-    function fallback() {
-      var area = doc.createElement('textarea');
-      area.value = text;
-      area.setAttribute('style', 'position:fixed;left:-9999px;top:0');
-      (doc.body || doc.documentElement).appendChild(area);
-      if (area.select) area.select();
-      var ok = false;
-      try { ok = !!(doc.execCommand && doc.execCommand('copy')); } catch (err) { ok = false; }
-      if (area.remove) area.remove();
-      if (!ok) return Promise.reject(new Error('copy failed'));
-      return Promise.resolve();
+  function whomstInstalled(doc) {
+    if (!doc || !doc.querySelectorAll) return false;
+    var styles = doc.querySelectorAll('style');
+    for (var i = 0; i < styles.length; i++) {
+      var css = String(styles[i].textContent || '');
+      if (css.indexOf('.editor-name') !== -1 && css.indexOf('.edit-history-select') !== -1) return true;
     }
-    var nav = typeof navigator !== 'undefined' ? navigator : null;
-    if (nav && nav.clipboard && nav.clipboard.writeText) {
-      try {
-        var pending = nav.clipboard.writeText(text);
-        if (pending && pending.catch) return pending.catch(function () { return fallback(); });
-        return Promise.resolve();
-      } catch (err) { return fallback(); }
+    if (doc.querySelector('.editor-name, .edit-history-select, .previous-bucket')) return true;
+    var headers = doc.querySelectorAll('th');
+    var editedBy = false;
+    var previous = false;
+    for (var h = 0; h < headers.length; h++) {
+      var label = String(headers[h].textContent || '').replace(/\s+/g, ' ').trim();
+      if (label === 'Edited by') editedBy = true;
+      if (label === 'Previous Bucket') previous = true;
     }
-    return fallback();
+    return editedBy && previous;
   }
 
-  function installDebug(doc) {
-    if (!doc || !doc.body || !pageWantsDebug(doc)) return;
-    if (doc.getElementById && doc.getElementById('fclm-condense-debug')) return;
-    var button = doc.createElement('button');
-    button.id = 'fclm-condense-debug';
-    button.type = 'button';
-    button.className = 'fclm-condense-debug';
-    button.textContent = 'Copy debug';
-    button.setAttribute('title', 'Copy how this Time Details chart is built');
-    button.setAttribute('style',
-      'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;' +
-      'padding:6px 12px;font:600 13px Arial,sans-serif;color:#fff;background:#7b2cbf;' +
-      'border:0;border-radius:999px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);');
-    button.addEventListener('click', function (event) {
+  function lockPage(doc) {
+    var root = doc.documentElement || doc.body;
+    if (!root || (root.getAttribute && root.getAttribute('data-fclm-whomst-lock'))) return;
+    if (root.setAttribute) root.setAttribute('data-fclm-whomst-lock', '1');
+    if (doc.body && doc.body.style) doc.body.style.overflow = 'hidden';
+    if (doc.documentElement && doc.documentElement.style) doc.documentElement.style.overflow = 'hidden';
+    function trap(event) {
+      var key = event && event.key ? String(event.key) : '';
+      if (key === 'F5') return;
+      if (event && (event.ctrlKey || event.metaKey) && (key === 'r' || key === 'R')) return;
       if (event && event.preventDefault) event.preventDefault();
-      var report = debugReport(doc);
-      button.textContent = 'Copying...';
-      copyText(doc, report).then(function () {
-        button.textContent = 'Copied';
-      }).catch(function () {
-        button.textContent = 'Copy failed';
-      });
-      setTimeout(function () { button.textContent = 'Copy debug'; }, 1600);
+      if (event && event.stopPropagation) event.stopPropagation();
+    }
+    var types = ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'contextmenu', 'submit', 'touchstart'];
+    [doc, doc.documentElement, doc.body].forEach(function (host) {
+      if (!host || !host.addEventListener) return;
+      types.forEach(function (type) { host.addEventListener(type, trap, true); });
     });
-    doc.body.appendChild(button);
+  }
+
+  function showWhomstBlock(doc) {
+    if (!doc || !doc.body) return;
+    if (doc.getElementById && doc.getElementById('fclm-whomst-block')) return;
+    lockPage(doc);
+    var wall = doc.createElement('div');
+    wall.id = 'fclm-whomst-block';
+    wall.setAttribute('id', 'fclm-whomst-block');
+    wall.setAttribute('role', 'alertdialog');
+    wall.setAttribute('aria-modal', 'true');
+    wall.setAttribute('tabindex', '-1');
+    wall.setAttribute('style',
+      'position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;' +
+      'background:#0f172a;overflow:auto;padding:24px;box-sizing:border-box;' +
+      'font:18px/1.45 Arial,sans-serif;');
+    var card = doc.createElement('div');
+    card.setAttribute('style',
+      'max-width:720px;margin:24px auto;background:#fff;color:#0f172a;' +
+      'border:4px solid #b91c1c;border-radius:12px;padding:24px 28px;box-sizing:border-box;');
+    var kicker = doc.createElement('div');
+    kicker.textContent = 'STOP';
+    kicker.setAttribute('style', 'font-size:40px;font-weight:800;color:#b91c1c;letter-spacing:1px;');
+    var title = doc.createElement('h1');
+    title.textContent = 'Two scripts are on. This page will not work.';
+    title.setAttribute('style', 'font-size:26px;line-height:1.3;margin:8px 0 12px;');
+    var lead = doc.createElement('p');
+    lead.textContent = 'You have FCLM Condense Direct Rows and Whomst edited & Shift Code Display both turned on. They break each other. You cannot click anything on this page until Whomst is turned off.';
+    lead.setAttribute('style', 'margin:0 0 16px;font-size:18px;');
+    var how = doc.createElement('p');
+    how.textContent = 'Do these steps in order. Do not skip a step.';
+    how.setAttribute('style', 'margin:0 0 8px;font-weight:700;font-size:18px;');
+    var steps = doc.createElement('ol');
+    steps.setAttribute('style', 'margin:0;padding-left:28px;font-size:18px;');
+    [
+      'Look at the top right of the Chrome window, next to the address bar. The address bar is the long box that shows the web address.',
+      'Find the Tampermonkey icon. It is a small black square. It may look like a monkey face, or like two white circles.',
+      'If you do not see that icon, click the puzzle-piece icon in that same top-right corner. A list opens. Click the word Tampermonkey.',
+      'A menu drops down. Read the names until you see Whomst edited & Shift Code Display.',
+      'That row has a switch. Green means on. Click the switch so it turns off. Off looks gray.',
+      'Do not turn off FCLM Condense Direct Rows. Leave that switch on.',
+      'Click the reload button. It is the round arrow next to the address bar. Or press the F5 key.',
+      'Wait until the page loads. This box should be gone. If you still see this box, Whomst is still on. Start again at step 1.'
+    ].forEach(function (step) {
+      var item = doc.createElement('li');
+      item.textContent = step;
+      item.setAttribute('style', 'margin:0 0 10px;');
+      steps.appendChild(item);
+    });
+    card.appendChild(kicker);
+    card.appendChild(title);
+    card.appendChild(lead);
+    card.appendChild(how);
+    card.appendChild(steps);
+    wall.appendChild(card);
+    doc.body.appendChild(wall);
+    if (wall.focus) {
+      try { wall.focus(); } catch (err) { /* focus is optional */ }
+    }
   }
 
   function ensureStyle(doc) {
@@ -1018,8 +1059,11 @@
   }
 
   function scan(doc) {
+    if (whomstInstalled(doc)) {
+      showWhomstBlock(doc);
+      return;
+    }
     ensureStyle(doc);
-    installDebug(doc);
     findTables(doc).forEach(function (table) {
       if (table.getAttribute('data-fclm-condense-mode') === 'expanded') {
         applyChartChrome(table);
