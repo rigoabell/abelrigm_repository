@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Condense Direct Rows (abelrigm)
 // @namespace    https://github.com/rigoabell/abelrigm_repository
-// @version      1.0.7
+// @version      1.0.8
 // @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Shows who edited time and the shift days. Blocks the page when Whomst edited is also on.
 // @author       abelrigm
 // @match        *://fclm-portal.amazon.com/*
@@ -899,7 +899,7 @@
   }
 
   function debugReport(doc) {
-    var lines = ['FCLM Condense Direct Rows debug 1.0.7'];
+    var lines = ['FCLM Condense Direct Rows debug 1.0.8'];
     lines.push('url: ' + pageHref(doc));
     lines.push('title: ' + clip(doc && doc.title, 160));
     legendLines(doc).forEach(function (line) { lines.push(line); });
@@ -1009,32 +1009,49 @@
     var kicker = doc.createElement('div');
     kicker.textContent = 'STOP';
     kicker.setAttribute('style', 'font-size:40px;font-weight:800;color:#b91c1c;letter-spacing:1px;');
+    var oldName = 'Whomst edited & Shift Code Display';
+    var newName = 'FCLM Condense Direct Rows';
+    function rich(tag, parts, style) {
+      var el = doc.createElement(tag);
+      if (style) el.setAttribute('style', style);
+      parts.forEach(function (part) {
+        var node = doc.createElement(part.kind === 'bold' ? 'strong' : 'span');
+        node.textContent = part.text;
+        if (part.kind === 'green') node.setAttribute('style', 'color:#15803d;');
+        if (part.kind === 'grey') node.setAttribute('style', 'color:#6b7280;');
+        el.appendChild(node);
+      });
+      return el;
+    }
+    function plain(text) { return { kind: 'text', text: text }; }
+    function bold(text) { return { kind: 'bold', text: text }; }
+    function green(text) { return { kind: 'green', text: text }; }
+    function grey(text) { return { kind: 'grey', text: text }; }
     var title = doc.createElement('h1');
     title.textContent = 'Two scripts are on. This page will not work.';
     title.setAttribute('style', 'font-size:26px;line-height:1.3;margin:8px 0 12px;');
-    var lead = doc.createElement('p');
-    lead.textContent = 'You have FCLM Condense Direct Rows and Whomst edited & Shift Code Display both turned on. They break each other. You cannot click anything on this page until Whomst is turned off.';
-    lead.setAttribute('style', 'margin:0 0 16px;font-size:18px;');
+    var lead = rich('p', [
+      plain('You have '), bold(newName), plain(' and '), bold(oldName),
+      plain(' both turned on. They break each other. You cannot click anything on this page until '),
+      bold(oldName), plain(' is turned off.')
+    ], 'margin:0 0 16px;font-size:18px;');
     var how = doc.createElement('p');
     how.textContent = 'Do these steps in order. Do not skip a step.';
     how.setAttribute('style', 'margin:0 0 8px;font-weight:700;font-size:18px;');
     var steps = doc.createElement('ol');
     steps.setAttribute('style', 'margin:0;padding-left:28px;font-size:18px;');
-    [
-      'Look at the top right of Firefox, next to the address bar.',
-      'Find the Tampermonkey icon. It is a small black square. Click it. That opens the list of scripts, where you turn them off and on.',
-      'If you do not see that icon, click the puzzle-piece icon in that same top-right corner. Then click Tampermonkey. That opens the same list.',
-      'Find Whomst edited & Shift Code Display in the list.',
-      'Click its switch so it turns off. Green is on. Gray is off.',
-      'Leave FCLM Condense Direct Rows on.',
-      'Refresh the tab.',
-      'If this box is still there, start again at step 1.'
-    ].forEach(function (step) {
-      var item = doc.createElement('li');
-      item.textContent = step;
-      item.setAttribute('style', 'margin:0 0 10px;');
-      steps.appendChild(item);
-    });
+    var stepStyle = 'margin:0 0 10px;';
+    steps.appendChild(rich('li', [
+      plain('Tampermonkey is in the top right of Firefox. Click it. If it is in the puzzle-piece icon, click that, then click Tampermonkey.')
+    ], stepStyle));
+    steps.appendChild(rich('li', [plain('Find '), bold(oldName), plain('.')], stepStyle));
+    steps.appendChild(rich('li', [
+      plain('Click its switch so it turns off. '), green('Green'), plain(' is on. '),
+      grey('Grey'), plain(' is '), grey('off'), plain('.')
+    ], stepStyle));
+    steps.appendChild(rich('li', [plain('Leave '), bold(newName), plain(' on.')], stepStyle));
+    steps.appendChild(rich('li', [plain('Refresh the tab.')], stepStyle));
+    steps.appendChild(rich('li', [plain('If this box is still there, start again at step 1.')], stepStyle));
     card.appendChild(kicker);
     card.appendChild(title);
     card.appendChild(lead);
