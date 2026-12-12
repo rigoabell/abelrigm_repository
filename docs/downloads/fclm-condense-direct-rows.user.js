@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Condense Direct Rows (abelrigm)
 // @namespace    https://github.com/rigoabell/abelrigm_repository
-// @version      1.0.6
+// @version      1.0.7
 // @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Shows who edited time and the shift days. Blocks the page when Whomst edited is also on.
 // @author       abelrigm
 // @match        *://fclm-portal.amazon.com/*
@@ -899,7 +899,7 @@
   }
 
   function debugReport(doc) {
-    var lines = ['FCLM Condense Direct Rows debug 1.0.6'];
+    var lines = ['FCLM Condense Direct Rows debug 1.0.7'];
     lines.push('url: ' + pageHref(doc));
     lines.push('title: ' + clip(doc && doc.title, 160));
     legendLines(doc).forEach(function (line) { lines.push(line); });
@@ -1021,14 +1021,14 @@
     var steps = doc.createElement('ol');
     steps.setAttribute('style', 'margin:0;padding-left:28px;font-size:18px;');
     [
-      'Look at the top right of the Firefox window, next to the address bar. The address bar is the long box that shows the web address.',
-      'Find the Tampermonkey icon. It is a small black square. It may look like a monkey face, or like two white circles.',
-      'If you do not see that icon, click the puzzle-piece icon in that same top-right corner. A list opens. Click the word Tampermonkey. If there is no puzzle piece, click the three lines at the top right, then Add-ons and themes, then Extensions, then Tampermonkey.',
-      'A menu drops down. Read the names until you see Whomst edited & Shift Code Display.',
-      'That row has a switch. Green or blue means on. Click the switch so it turns off. Off looks gray.',
-      'Do not turn off FCLM Condense Direct Rows. Leave that switch on.',
-      'Click the reload button. It is the round arrow next to the address bar. Or press the F5 key.',
-      'Wait until the page loads. This box should be gone. If you still see this box, Whomst is still on. Start again at step 1.'
+      'Look at the top right of Firefox, next to the address bar.',
+      'Find the Tampermonkey icon. It is a small black square. Click it. That opens the list of scripts, where you turn them off and on.',
+      'If you do not see that icon, click the puzzle-piece icon in that same top-right corner. Then click Tampermonkey. That opens the same list.',
+      'Find Whomst edited & Shift Code Display in the list.',
+      'Click its switch so it turns off. Green is on. Gray is off.',
+      'Leave FCLM Condense Direct Rows on.',
+      'Refresh the tab.',
+      'If this box is still there, start again at step 1.'
     ].forEach(function (step) {
       var item = doc.createElement('li');
       item.textContent = step;
