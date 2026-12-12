@@ -6,12 +6,12 @@ const root = new URL("../", import.meta.url);
 const src = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.user.js", root), "utf8");
 const published = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.txt", root), "utf8");
 assert.equal(published, src);
-assert.match(src, /@version\s+1\.0\.5/);
+assert.match(src, /@version\s+1\.0\.6/);
 assert.match(src, /raw\.githubusercontent\.com\/rigoabell\/abelrigm_repository\/main\/docs\/downloads\/fclm-condense-direct-rows\.user\.js/);
 
 const catalog = JSON.parse(fs.readFileSync(new URL("docs/data/tampermonkey.json", root), "utf8"));
 const entry = catalog.find((item) => item.id === "fclm-condense-direct-rows");
-assert.equal(entry.version, "1.0.5");
+assert.equal(entry.version, "1.0.6");
 assert.equal(entry.file, "downloads/fclm-condense-direct-rows.txt");
 assert.match(entry.detail, /one purple/);
 assert.match(entry.detail, /Hide clocked-in/);
@@ -534,12 +534,61 @@ const wall = blocked.doc.getElementById("fclm-whomst-block");
 assert.ok(wall);
 assert.match(wall.textContent, /STOP/);
 assert.match(wall.textContent, /Whomst edited & Shift Code Display/);
-assert.match(wall.textContent, /puzzle-piece/);
+assert.match(wall.textContent, /Firefox/);
+assert.match(wall.textContent, /Add-ons and themes/);
+assert.doesNotMatch(wall.textContent, /Chrome/);
 assert.match(wall.textContent, /F5/);
 assert.match(wall.textContent, /Do not turn off FCLM Condense Direct Rows/);
 assert.match(wall.getAttribute("style"), /position:fixed/);
 assert.equal(blocked.doc.querySelector(".fclm-condense-debug"), null);
 assert.equal(visibleNames(blocked.table).filter((name) => name === "Pack>Singles").length, 2);
 assert.equal(blocked.doc.body.style.overflow, "hidden");
+
+const editDoc = buildTable([
+  { className: "function-seg direct", name: "A\u2666One", start: "12/10-07:20:09", end: "12/10-07:24:18", duration: "04:08", percent: { left: 30, width: 1 } },
+  { className: "function-seg direct edited", name: "A\u2666Two", start: "12/10-07:24:18", end: "12/10-07:30:00", duration: "05:42", percent: { left: 31, width: 1 } },
+]);
+editDoc.doc.URL = "https://fclm-portal.amazon.com/employee/timeDetails?employeeId=200726804&warehouseId=MEM3&startTime=2026-12-10T00:00:00-0600&endTime=2026-12-11T00:00:00-0600";
+const shiftList = editDoc.doc.createElement("dl");
+const shiftDt = editDoc.doc.createElement("dt");
+shiftDt.textContent = "Shift";
+const shiftDd = editDoc.doc.createElement("dd");
+shiftDd.textContent = "DB1-0700";
+shiftList.appendChild(shiftDt);
+shiftList.appendChild(shiftDd);
+editDoc.doc.body.appendChild(shiftList);
+const editApi = load(editDoc.doc, false);
+assert.equal(editApi.shiftDays("DB1-0700"), "(W-Sat)");
+assert.equal(editApi.shiftDays("PT101"), "(Sat-Sun)");
+assert.equal(editApi.shiftDays("NOPE"), "");
+assert.equal(editApi.bucketText("[100]", "ignored"), "BB / TOT");
+editApi.annotateShifts(editDoc.doc);
+assert.equal(text(shiftDd.textContent), "(W-Sat) DB1-0700");
+function auditCells(doc, values) {
+  const tr = doc.createElement("tr");
+  values.forEach((value) => {
+    const td = doc.createElement("td");
+    td.textContent = value;
+    tr.appendChild(td);
+  });
+  return tr;
+}
+const audits = editApi.auditsFromRowList([
+  auditCells(editDoc.doc, ["", "", "", "2026/12/10 07:24:18 CST", "x CST", "[200]", "Pack", "alice", "2026/12/10 09:00:00 CST"]),
+  auditCells(editDoc.doc, ["", "", "", "2026/12/10 07:24:18 CST", "x CST", "[100]", "TOT", "bob", "2026/12/10 08:00:00 CST"]),
+]);
+assert.equal(audits[0].editedTime, "2026/12/10 07:24:18");
+assert.equal(audits[0].editor, "alice");
+editApi.condenseTable(editDoc.table);
+editApi.paintEdits(editDoc.doc, audits);
+const editKeeper = editDoc.table.querySelectorAll("tr").find((tr) => text(tr.children[0].textContent).indexOf("One") !== -1);
+assert.equal(text(editKeeper.querySelector(".fclm-edit-editor").textContent), "alice");
+assert.equal(text(editKeeper.querySelector(".fclm-edit-before").textContent), "BB / TOT");
+const editSelect = editKeeper.querySelector("select.fclm-edit-when");
+assert.equal(editSelect.children.length, 2);
+editSelect.value = "1";
+editSelect.listeners.change.forEach((fn) => fn());
+assert.equal(text(editKeeper.querySelector(".fclm-edit-editor").textContent), "bob");
+assert.equal(text(editKeeper.querySelector(".fclm-edit-before").textContent), "Original");
 
 console.log("fclm condense direct rows tests passed");

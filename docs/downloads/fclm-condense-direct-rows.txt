@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         FCLM Condense Direct Rows (abelrigm)
 // @namespace    https://github.com/rigoabell/abelrigm_repository
-// @version      1.0.5
-// @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Hide or show the clocked-in rows. Blocks the page when Whomst edited is also on.
+// @version      1.0.6
+// @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Shows who edited time and the shift days. Blocks the page when Whomst edited is also on.
 // @author       abelrigm
 // @match        *://fclm-portal.amazon.com/*
 // @match        *://*.fclm-portal.amazon.com/*
@@ -22,6 +22,7 @@
   var PURPLE = '#9900cc';
   var CLOCK_KEY = 'fclm-condense-hide-clock';
   var hideClock = false;
+  var stretchSerial = 0;
   var ganttCache = typeof WeakMap === 'function' ? new WeakMap() : null;
 
   function list(nodes) {
@@ -584,6 +585,10 @@
   }
 
   function mergeGroup(group, doc) {
+    var stretchId = 's' + String(stretchSerial++);
+    group.forEach(function (row) {
+      if (row && row.setAttribute) row.setAttribute('data-fclm-stretch', stretchId);
+    });
     var keeper = group[0];
     var keeperCols = columnCells(keeper);
     var chart = keeperCols.chart;
@@ -894,7 +899,7 @@
   }
 
   function debugReport(doc) {
-    var lines = ['FCLM Condense Direct Rows debug 1.0.5'];
+    var lines = ['FCLM Condense Direct Rows debug 1.0.6'];
     lines.push('url: ' + pageHref(doc));
     lines.push('title: ' + clip(doc && doc.title, 160));
     legendLines(doc).forEach(function (line) { lines.push(line); });
@@ -1016,11 +1021,11 @@
     var steps = doc.createElement('ol');
     steps.setAttribute('style', 'margin:0;padding-left:28px;font-size:18px;');
     [
-      'Look at the top right of the Chrome window, next to the address bar. The address bar is the long box that shows the web address.',
+      'Look at the top right of the Firefox window, next to the address bar. The address bar is the long box that shows the web address.',
       'Find the Tampermonkey icon. It is a small black square. It may look like a monkey face, or like two white circles.',
-      'If you do not see that icon, click the puzzle-piece icon in that same top-right corner. A list opens. Click the word Tampermonkey.',
+      'If you do not see that icon, click the puzzle-piece icon in that same top-right corner. A list opens. Click the word Tampermonkey. If there is no puzzle piece, click the three lines at the top right, then Add-ons and themes, then Extensions, then Tampermonkey.',
       'A menu drops down. Read the names until you see Whomst edited & Shift Code Display.',
-      'That row has a switch. Green means on. Click the switch so it turns off. Off looks gray.',
+      'That row has a switch. Green or blue means on. Click the switch so it turns off. Off looks gray.',
       'Do not turn off FCLM Condense Direct Rows. Leave that switch on.',
       'Click the reload button. It is the round arrow next to the address bar. Or press the F5 key.',
       'Wait until the page loads. This box should be gone. If you still see this box, Whomst is still on. Start again at step 1.'
@@ -1052,10 +1057,339 @@
       'tr.fclm-clock-hidden{display:none !important}',
       '.fclm-direct-source-hidden{display:none !important}',
       'td.time-sgement-holder, td.time-segment-holder{position:relative}',
+      'td.fclm-edit-cell{font-size:11px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}',
+      'select.fclm-edit-when{max-width:160px;font:11px Arial,sans-serif}',
       'p.time-segment.fclm-direct-merged-bar{box-sizing:border-box;position:absolute;top:1px;height:14px;margin:0;padding:0;background:#9900cc;z-index:2}'
     ].join('\n');
     var parent = doc.head || doc.documentElement;
     if (parent && parent.appendChild) parent.appendChild(style);
+  }
+
+  var SHIFT_DAYS = {
+    DA: '(Sun-W)', DB: '(W-Sat)', DC: '(M/Tu/Th/F)', DE: '(M-F)', DF: '(M-Th)', DG: '(Sun-Th)',
+    DH: '(F-M)', DI: '(Sun/M/Th/F)', DJ: '(Sun/M/Tu/Th)', DK: '(Tu-F)', DL: '(Sat-Tu)', DM: '(Tu-Sat)',
+    DN: '(Th-Sun)', DO: '(Th-M)', DP: '(Sun/M/W/Th)', DQ: '(M/Tu/F/Sat)', DR: '(Sun/M/Tu/F)', DS: '(W-Sun)',
+    DT: '(Sat-W)', DU: '(Sun/Tu/Th/F)', DV: '(Sat/Sun/Tu/W)', DW: '(F-Tu)', DX: '(M/Th/F/Sat)', DY: '(Tu/W/F/Sat)',
+    DZ: '(M/W/F/Sat)', NA: '(Sun-W)', NB: '(W-Sat)', NC: '(M/Tu/Th/F)', NE: '(M-F)', NF: '(M-Th)', NG: '(Sun-Th)',
+    NH: '(F-M)', NI: '(Sun/M/Th/F)', NJ: '(Sun/M/Tu/Th)', NK: '(Tu-F)', NL: '(Sat-Tu)', NM: '(Tu-Sat)',
+    NN: '(Th-Sun)', NO: '(Th-M)', NP: '(Sun/M/W/Th)', NQ: '(M/Tu/F/Sat)', NR: '(Sun/M/Tu/F)', NS: '(W-Sun)',
+    NT: '(Sat-W)', NU: '(Sun/Tu/Th/F)', NV: '(Sat/Sun/Tu/W)', NW: '(F-Tu)', NX: '(M/Th/F/Sat)', NY: '(Tu/W/F/Sat)',
+    NZ: '(M/W/F/Sat)', PT101: '(Sat-Sun)', PT106: '(Sat-Sun)', PT240: '(M-F)', PT587: '(M-F)',
+    PT649: '(Sun/W/Th/F/Sat)', PT650: '(Sun/M/Th/F/Sat)', PT1212: '(Sun-Th)', PT1213: '(Tu-Sat)', PT1239: '(Sun-Th)',
+    PT1240: '(Tu-Sat)', PT1249: '(Sun/M/F/Sat)', PT1366: '(Sun-Th)', PT1367: '(Tu-Sat)', PT1757: '(Tu-Sat)',
+    PT1904: '(Sun-Th)', PT1928: '(Tu-Sat)', PT2123: '(Sun/M/Tu/W/Sat)', PT2674: '(Sun/M/Th/F/Sat)',
+    PT2675: '(Sun/M/Tu/F/Sat)', PT2676: '(Sun/M/Tu/W/Sat)', PT3056: '(Sun-Th)', PT3057: '(Tu-Sat)',
+    PT4066: '(M-F)', PT5977: '(Sun/W/Th/F/Sat)', PT5981: '(Sun/W/Th/F/Sat)', PT6473: '(Sun/W/Th/F/Sat)',
+    PT7691: '(Sun/M/Th/F/Sat)', PT7692: '(Sun/M/Tu/F/Sat)', PT7693: '(Sun/M/Tu/W/Sat)', PT7694: '(Sun/M/Tu/F/Sat)',
+    PT7695: '(Sun/M/Th/S/Sat)', PT7696: '(Sun/W/Th/F/Sat)', PT7697: '(Tu/W/Th/F/Sat)', PT7698: '(M-F)',
+    PT7699: '(Sun-Th)', PT7702: '(Sun/M/Th/F/Sat)', PT7703: '(Sun/M/Tu/F/Sat)', PT8014: '(Sun/M/Tu/F/Sat)',
+    PT8016: '(Sun/M/Tu/W/Sat)', PT8017: '(Sun-Th)', PT8021: '(Sun/M/Tu/F/Sat)', PT8022: '(Sun/M/Tu/W/Sat)',
+    PT8023: '(M-F)', PT8024: '(Sun/M/Th/F/Sat)', PT8499: '(Sun/W/Th/F/S)', PT8502: '(Sun/M/Tu/Wed/Sat)',
+    PT10354: '(Sun/M/Tu/F/Sat)', NPT7959: '(M-F)', NPT7960: '(Sun/W/Th/F/Sat)', NPT7961: '(Sun/M/Th/F/Sat)',
+    NPT7962: '(Sun/M/Tu/W/Sat)', RT678: '(Th-Sat)', RT677: '(Th-Sat)', FLEXPT: '(PT Flex 5hr)',
+    FLEXRT: '(RT Flex 30hr)', FLEXFT: '(RT Flex 40hr)', AAAA: '(Variable)', AAAAt: '(CA Variable)',
+    ACCOM: '(Accommodated Schedule)'
+  };
+
+  function pad2(value) {
+    var text = String(value);
+    return text.length < 2 ? '0' + text : text;
+  }
+
+  function shiftDays(text) {
+    var token = String(text || '').trim().split(/\s+/)[0].split('-')[0];
+    if (!token) return '';
+    if (SHIFT_DAYS[token]) return SHIFT_DAYS[token];
+    var letters = token.replace(/[0-9]/g, '');
+    return SHIFT_DAYS[letters] || '';
+  }
+
+  function annotateShifts(doc) {
+    if (!doc || !doc.querySelectorAll) return;
+    list(doc.querySelectorAll('dt')).forEach(function (dt) {
+      if (cellText(dt) !== 'Shift') return;
+      var dd = dt.nextElementSibling;
+      if (!dd || (dd.getAttribute && dd.getAttribute('data-fclm-shift'))) return;
+      var original = cellText(dd);
+      var days = shiftDays(original);
+      if (!days) return;
+      if (dd.setAttribute) dd.setAttribute('data-fclm-shift', '1');
+      dd.textContent = days + ' ' + original;
+    });
+  }
+
+  function pageParams(doc) {
+    var href = pageHref(doc);
+    var query = href.split('?')[1] || '';
+    var out = {};
+    query.split('&').forEach(function (pair) {
+      if (!pair) return;
+      var bits = pair.split('=');
+      var key = '';
+      var value = '';
+      try { key = decodeURIComponent(bits[0] || ''); } catch (err) { key = bits[0] || ''; }
+      try { value = decodeURIComponent((bits[1] || '').replace(/\+/g, ' ')); } catch (err2) { value = bits[1] || ''; }
+      if (key) out[key] = value;
+    });
+    return out;
+  }
+
+  function labeledValue(doc, label) {
+    var found = '';
+    list(doc.querySelectorAll('dt')).forEach(function (dt) {
+      if (found || cellText(dt) !== label) return;
+      found = cellText(dt.nextElementSibling).split('Copy')[0].trim();
+    });
+    return found;
+  }
+
+  function auditTarget(doc) {
+    var params = pageParams(doc);
+    var employeeId = params.employeeId || labeledValue(doc, 'Emp ID');
+    var fc = params.warehouseId || '';
+    if (!fc) {
+      var location = labeledValue(doc, 'Location');
+      fc = location.split('(')[0].trim().split(/\s+/)[0] || '';
+    }
+    var start = '';
+    var end = '';
+    var startMatch = /^(\d{4}-\d{2}-\d{2})/.exec(params.startTime || '');
+    var endMatch = /^(\d{4}-\d{2}-\d{2})/.exec(params.endTime || '');
+    if (startMatch) start = startMatch[1];
+    if (endMatch) end = endMatch[1];
+    var year = start ? start.slice(0, 4) : '';
+    return { employeeId: employeeId, fc: fc, start: start, end: end, year: year };
+  }
+
+  function normalizeStamp(text, year) {
+    var raw = String(text || '').trim();
+    var dash = /^(\d{1,2})\/(\d{1,2})-(\d{1,2}):(\d{2}):(\d{2})/.exec(raw);
+    if (dash) {
+      return (year || '2000') + '/' + pad2(dash[1]) + '/' + pad2(dash[2]) + ' ' + pad2(dash[3]) + ':' + dash[4] + ':' + dash[5];
+    }
+    var full = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(raw);
+    if (full) {
+      var y = Number(full[3]);
+      if (y < 100) y += 2000;
+      return y + '/' + pad2(full[1]) + '/' + pad2(full[2]) + ' ' + pad2(full[4]) + ':' + full[5] + ':' + pad2(full[6] || '0');
+    }
+    return canonStamp(raw);
+  }
+
+  function canonStamp(text) {
+    var match = /(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})/.exec(String(text || ''));
+    if (!match) return '';
+    return match[1] + '/' + pad2(match[2]) + '/' + pad2(match[3]) + ' ' + pad2(match[4]) + ':' + match[5] + ':' + match[6];
+  }
+
+  function bucketText(code, desc) {
+    var token = String(code || '').trim();
+    if (!token && !desc) return 'Original';
+    if (token === '[100]' || token === '[0]') return 'BB / TOT';
+    return [token, String(desc || '').trim()].filter(Boolean).join(' ');
+  }
+
+  function isEditedRow(row) {
+    return /(^|\s)edited(\s|$)/i.test(String(row && row.className || ''));
+  }
+
+  function auditsFromRowList(rows) {
+    var out = [];
+    list(rows).forEach(function (row) {
+      var tds = list(row.children).filter(function (el) {
+        return String(el.tagName || '').toUpperCase() === 'TD';
+      });
+      if (tds.length < 9) return;
+      [3, 4, 8].forEach(function (index) {
+        var time = cellText(tds[index]);
+        if (time.length > 4) tds[index].textContent = time.slice(0, -4);
+      });
+      out.push({
+        editedTime: cellText(tds[3]),
+        code: cellText(tds[5]),
+        desc: cellText(tds[6]),
+        editor: cellText(tds[7]),
+        when: cellText(tds[8])
+      });
+    });
+    return out;
+  }
+
+  function parseAuditHtml(html) {
+    if (typeof DOMParser !== 'function') return [];
+    var doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+    var rows = doc.querySelectorAll ? doc.querySelectorAll('#auditDetails tr') : [];
+    return auditsFromRowList(rows);
+  }
+
+  function headerRow(table) {
+    var rows = dataRows(table);
+    for (var i = 0; i < rows.length; i++) {
+      if (/totSummary/i.test(String(rows[i].className || ''))) continue;
+      var heads = childCells(rows[i]).filter(function (cell) {
+        return String(cell.tagName || '').toUpperCase() === 'TH';
+      });
+      if (heads.length >= 3) return rows[i];
+    }
+    return null;
+  }
+
+  function ensureEditHeaders(table, doc) {
+    var header = headerRow(table);
+    if (!header || header.querySelector('.fclm-edit-head')) return;
+    ['Edited by', 'Was', 'When'].forEach(function (label) {
+      var th = doc.createElement('th');
+      th.className = 'fclm-edit-head';
+      th.textContent = label;
+      header.appendChild(th);
+    });
+  }
+
+  function ensureEditCells(row, doc) {
+    var found = row.querySelectorAll ? row.querySelectorAll('td.fclm-edit-cell') : [];
+    if (found.length >= 3) return list(found);
+    var made = [];
+    ['editor', 'before', 'when'].forEach(function (name) {
+      var td = doc.createElement('td');
+      td.className = 'fclm-edit-cell fclm-edit-' + name;
+      row.appendChild(td);
+      made.push(td);
+    });
+    return made;
+  }
+
+  function sortEdits(matches) {
+    return matches.slice().sort(function (a, b) {
+      return canonStamp(b.when).localeCompare(canonStamp(a.when));
+    });
+  }
+
+  function fillEditCells(row, doc, matches) {
+    var cells = ensureEditCells(row, doc);
+    var editorCell = cells[0];
+    var beforeCell = cells[1];
+    var whenCell = cells[2];
+    editorCell.textContent = '';
+    beforeCell.textContent = '';
+    whenCell.textContent = '';
+    if (!matches.length) {
+      editorCell.textContent = 'No audit row';
+      return;
+    }
+    function show(index) {
+      var current = matches[index] || matches[0];
+      var older = matches[index + 1];
+      editorCell.textContent = current.editor || 'Unknown';
+      beforeCell.textContent = older ? bucketText(older.code, older.desc) : 'Original';
+      editorCell.setAttribute('title', editorCell.textContent);
+      beforeCell.setAttribute('title', beforeCell.textContent);
+    }
+    show(0);
+    if (matches.length === 1) {
+      whenCell.textContent = matches[0].when || '';
+      whenCell.setAttribute('title', whenCell.textContent);
+      return;
+    }
+    var select = doc.createElement('select');
+    select.className = 'fclm-edit-when';
+    matches.forEach(function (item, index) {
+      var option = doc.createElement('option');
+      option.value = String(index);
+      option.textContent = (item.when || '') + ' - ' + (item.editor || '');
+      select.appendChild(option);
+    });
+    select.addEventListener('change', function () {
+      show(parseInt(select.value, 10) || 0);
+    });
+    whenCell.appendChild(select);
+  }
+
+  function paintEdits(doc, audits) {
+    var year = auditTarget(doc).year;
+    if (!year && audits && audits[0]) {
+      var fromAudit = /^(\d{4})/.exec(canonStamp(audits[0].editedTime));
+      if (fromAudit) year = fromAudit[1];
+    }
+    findTables(doc).forEach(function (table) {
+      var rows = dataRows(table);
+      var any = false;
+      var byStretch = {};
+      rows.forEach(function (row) {
+        if (!isEditedRow(row)) return;
+        any = true;
+        var stamp = canonStamp(normalizeStamp(cellText(columnCells(row).start), year));
+        var matches = sortEdits(audits.filter(function (item) {
+          return canonStamp(item.editedTime) === stamp;
+        }));
+        fillEditCells(row, doc, matches);
+        var id = row.getAttribute ? row.getAttribute('data-fclm-stretch') : '';
+        if (!id) return;
+        byStretch[id] = (byStretch[id] || []).concat(matches);
+      });
+      Object.keys(byStretch).forEach(function (id) {
+        var keeper = null;
+        rows.forEach(function (row) {
+          if (keeper) return;
+          if (!row.getAttribute || row.getAttribute('data-fclm-stretch') !== id) return;
+          if (row.classList && row.classList.contains('fclm-direct-collapsed')) return;
+          keeper = row;
+        });
+        if (!keeper) return;
+        var combined = sortEdits(byStretch[id]);
+        var seen = {};
+        combined = combined.filter(function (item) {
+          var key = item.editor + '|' + item.when + '|' + item.editedTime;
+          if (seen[key]) return false;
+          seen[key] = true;
+          return true;
+        });
+        if (combined.length) fillEditCells(keeper, doc, combined);
+      });
+      if (any) ensureEditHeaders(table, doc);
+    });
+  }
+
+  function loadEdits(doc) {
+    var tables = findTables(doc).filter(function (table) {
+      return dataRows(table).some(isEditedRow) && table.getAttribute('data-fclm-edits') !== '1';
+    });
+    if (!tables.length || typeof fetch !== 'function') return;
+    var info = auditTarget(doc);
+    if (!info.employeeId || !info.fc || !info.start || !info.end) {
+      tables.forEach(function (table) {
+        table.setAttribute('data-fclm-edits', '1');
+        dataRows(table).forEach(function (row) {
+          if (!isEditedRow(row)) return;
+          var cells = ensureEditCells(row, doc);
+          cells[0].textContent = 'Edit history unavailable';
+        });
+          ensureEditHeaders(table, doc);
+      });
+      return;
+    }
+    tables.forEach(function (table) { table.setAttribute('data-fclm-edits', '1'); });
+    var origin = 'https://fclm-portal.amazon.com';
+    var host = /^(https?:\/\/[^/]+)/.exec(pageHref(doc));
+    if (host && /amazon/i.test(host[1])) origin = host[1];
+    var url = origin + '/reports/audit/timeOnTask?reportFormat=HTML&warehouseId=' +
+      encodeURIComponent(info.fc) + '&startDate=' + encodeURIComponent(info.start) +
+      '&endDate=' + encodeURIComponent(info.end) + '&employeeId=' + encodeURIComponent(info.employeeId);
+    fetch(url, { method: 'GET', credentials: 'include', headers: { 'Accept': 'text/html' } })
+      .then(function (response) {
+        if (!response.ok) throw new Error('audit ' + response.status);
+        return response.text();
+      })
+      .then(function (html) { paintEdits(doc, parseAuditHtml(html)); })
+      .catch(function () {
+        tables.forEach(function (table) {
+          dataRows(table).forEach(function (row) {
+            if (!isEditedRow(row)) return;
+            var cells = ensureEditCells(row, doc);
+            if (!cellText(cells[0])) cells[0].textContent = 'Edit history unavailable';
+          });
+          ensureEditHeaders(table, doc);
+        });
+      });
   }
 
   function scan(doc) {
@@ -1071,6 +1405,8 @@
       }
       condenseTable(table);
     });
+    annotateShifts(doc);
+    loadEdits(doc);
   }
 
   var api = {
@@ -1079,7 +1415,13 @@
     isWorkRow: isWorkRow,
     findTables: findTables,
     isPurple: isPurple,
-    debugReport: debugReport
+    debugReport: debugReport,
+    shiftDays: shiftDays,
+    annotateShifts: annotateShifts,
+    bucketText: bucketText,
+    auditsFromRowList: auditsFromRowList,
+    paintEdits: paintEdits,
+    normalizeStamp: normalizeStamp
   };
   var root = typeof globalThis !== 'undefined' ? globalThis : window;
   root.FCLMCondenseDirectRows = api;
