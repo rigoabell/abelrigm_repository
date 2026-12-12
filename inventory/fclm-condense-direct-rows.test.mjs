@@ -6,12 +6,12 @@ const root = new URL("../", import.meta.url);
 const src = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.user.js", root), "utf8");
 const published = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.txt", root), "utf8");
 assert.equal(published, src);
-assert.match(src, /@version\s+1\.0\.2/);
+assert.match(src, /@version\s+1\.0\.3/);
 assert.match(src, /raw\.githubusercontent\.com\/rigoabell\/abelrigm_repository\/main\/docs\/downloads\/fclm-condense-direct-rows\.user\.js/);
 
 const catalog = JSON.parse(fs.readFileSync(new URL("docs/data/tampermonkey.json", root), "utf8"));
 const entry = catalog.find((item) => item.id === "fclm-condense-direct-rows");
-assert.equal(entry.version, "1.0.2");
+assert.equal(entry.version, "1.0.3");
 assert.equal(entry.file, "downloads/fclm-condense-direct-rows.txt");
 assert.match(entry.detail, /one purple/);
 assert.match(entry.detail, /Copy debug/);
@@ -480,11 +480,62 @@ assert.match(liveBars[0], /width:6\.37%/);
 assert.match(liveBars[0], /height:14px/);
 assert.equal(text(percent.table.querySelectorAll("tr")[2].children[0].textContent), "C-Returns Processed · Primary Grading, C-Return Bypass");
 assert.equal(text(percent.table.querySelectorAll("tr")[2].children[3].textContent), "19:42");
+assert.equal(percent.table.querySelectorAll("tr")[2].children[3].style.fontWeight, "700");
+assert.equal(text(percent.table.querySelectorAll("tr")[1].children[3].textContent), "24:09");
+assert.equal(percent.table.querySelectorAll("tr")[1].children[3].style.fontWeight, "700");
 assert.equal(percent.table.querySelectorAll("p.time-segment")[1].style.display, "none");
 assert.equal(visibleNames(percent.table).includes("C-Returns Processed\u2666Primary Grading"), true);
 assert.equal(percentApi.isPurple("rgb(153, 0, 204)"), true);
 assert.equal(api.isPurple("#7b2cbf"), true);
 assert.equal(api.isPurple("#2e8b57"), false);
 assert.equal(api.isPurple("rgb(51, 102, 204)"), false);
+
+const hours = buildTable([
+  { className: "clock-seg on-clock paid", name: "OnClock/Paid", start: "12/10/26 06:56:00", end: "12/10/26 12:02:00", duration: "306:00", percent: { left: 28.89, width: 21.25 } },
+  { className: "function-seg direct", name: "C-Returns Processed\u2666Primary Grading", start: "12/10/26 07:00:00", end: "12/10/26 07:40:00", duration: "40:00", percent: { left: 30, width: 2 } },
+  { className: "function-seg direct", name: "C-Returns Processed\u2666C-Return Bypass", start: "12/10/26 07:40:00", end: "12/10/26 08:13:23", duration: "33:23", percent: { left: 32, width: 2 } },
+  { className: "clock-seg off-clock un-paid", name: "OffClock/UnPaid", start: "12/10/26 12:02:00", end: "12/10/26 12:32:00", duration: "30:00", percent: { left: 50, width: 2 } },
+]);
+const hoursApi = load(hours.doc, false);
+const hoursResult = hoursApi.condenseTable(hours.table);
+assert.equal(hoursResult.hidden, 1);
+assert.equal(hoursResult.stretches, 1);
+const paidRow = hours.table.querySelectorAll("tr").find((tr) => text(tr.children[0].textContent) === "OnClock/Paid");
+const workRow = hours.table.querySelectorAll("tr").find((tr) => text(tr.children[0].textContent).indexOf("Primary Grading") !== -1);
+const unpaidRow = hours.table.querySelectorAll("tr").find((tr) => text(tr.children[0].textContent) === "OffClock/UnPaid");
+assert.equal(text(workRow.children[3].textContent), "73:23 (1 h, 13m, 23s)");
+assert.equal(text(paidRow.children[3].textContent), "306:00 (5 h, 6m, 0s)");
+assert.equal(text(unpaidRow.children[3].textContent), "30:00");
+assert.equal(workRow.children[3].style.fontWeight, "700");
+assert.equal(hours.table.querySelectorAll("tr")[0].children[3].style.fontWeight || "", "");
+const toolbar = hours.table.previousElementSibling;
+const slider = toolbar.querySelector(".fclm-font-scale");
+assert.equal(slider.getAttribute("max"), "3");
+assert.equal(slider.getAttribute("min"), "1");
+assert.match(slider.getAttribute("style"), /width:160px/);
+assert.equal(hours.table.style.fontSize || "", "");
+slider.value = "3";
+slider.listeners.input.forEach((fn) => fn());
+assert.equal(hours.table.style.fontSize, "300%");
+assert.equal(toolbar.querySelector(".fclm-font-readout").textContent, "3\u00d7");
+slider.value = "1";
+slider.listeners.input.forEach((fn) => fn());
+assert.equal(hours.table.style.fontSize || "", "");
+const clockBtn = toolbar.querySelector(".fclm-clock-toggle");
+assert.equal(clockBtn.textContent, "Hide clocked-in rows");
+clockBtn.listeners.click.forEach((fn) => fn({ preventDefault() {} }));
+assert.equal(paidRow.classList.contains("fclm-clock-hidden"), true);
+assert.equal(unpaidRow.classList.contains("fclm-clock-hidden"), false);
+assert.equal(workRow.classList.contains("fclm-clock-hidden"), false);
+assert.equal(clockBtn.textContent, "Show clocked-in rows");
+clockBtn.listeners.click.forEach((fn) => fn({ preventDefault() {} }));
+assert.equal(paidRow.classList.contains("fclm-clock-hidden"), false);
+
+const exactHour = buildTable([
+  { className: "function-seg direct", name: "Pack\u2666A", start: "12/10/26 08:00:00", end: "12/10/26 08:30:00", duration: "30:00", percent: { left: 10, width: 2 } },
+  { className: "function-seg direct", name: "Pack\u2666B", start: "12/10/26 08:30:00", end: "12/10/26 09:00:00", duration: "30:00", percent: { left: 12, width: 2 } },
+]);
+load(exactHour.doc, false).condenseTable(exactHour.table);
+assert.equal(text(exactHour.table.querySelectorAll("tr")[1].children[3].textContent), "60:00 (1 h, 0m, 0s)");
 
 console.log("fclm condense direct rows tests passed");
