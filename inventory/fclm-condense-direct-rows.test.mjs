@@ -6,17 +6,17 @@ const root = new URL("../", import.meta.url);
 const src = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.user.js", root), "utf8");
 const published = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.txt", root), "utf8");
 assert.equal(published, src);
-assert.match(src, /@version\s+1\.0\.8/);
+assert.match(src, /@version\s+1\.0\.9/);
 assert.match(src, /raw\.githubusercontent\.com\/rigoabell\/abelrigm_repository\/main\/docs\/downloads\/fclm-condense-direct-rows\.user\.js/);
 
 const catalog = JSON.parse(fs.readFileSync(new URL("docs/data/tampermonkey.json", root), "utf8"));
 const entry = catalog.find((item) => item.id === "fclm-condense-direct-rows");
-assert.equal(entry.version, "1.0.8");
+assert.equal(entry.version, "1.0.9");
 assert.equal(entry.file, "downloads/fclm-condense-direct-rows.txt");
 assert.match(entry.detail, /one purple/);
 assert.match(entry.detail, /Hide clocked-in/);
 assert.match(entry.detail, /Whomst edited/);
-assert.doesNotMatch(src, /Copy debug/);
+assert.match(src, /Copy debug/);
 assert.equal(entry.category, "FCLM");
 
 function matches(el, sel) {
@@ -412,7 +412,7 @@ const bootDoc = buildTable([
   { className: "function-seg direct", name: "Pack>Singles", start: "12/10/26 06:30:00", end: "12/10/26 07:00:00", duration: "30.00", left: 30, width: 30 },
 ]);
 load(bootDoc.doc, true);
-assert.equal(bootDoc.doc.querySelector(".fclm-condense-debug"), null);
+assert.equal(bootDoc.doc.querySelector(".fclm-condense-debug").textContent, "Copy debug");
 assert.equal(visibleNames(bootDoc.table).filter((name) => name.indexOf("Pack>Singles") !== -1).length, 1);
 const toggle = bootDoc.doc.querySelector(".fclm-condense-direct-toggle");
 assert.equal(toggle.textContent, "Show each path");
@@ -543,9 +543,11 @@ assert.doesNotMatch(wall.textContent, /F5/);
 const boldNames = wall.querySelectorAll("strong").map((el) => el.textContent);
 assert.ok(boldNames.includes("Whomst edited & Shift Code Display"));
 assert.ok(boldNames.includes("FCLM Condense Direct Rows"));
-const greenWord = wall.querySelectorAll("span").find((el) => el.textContent === "Green");
+const greenWord = wall.querySelectorAll("strong").find((el) => el.textContent === "GREEN");
+const greyWord = wall.querySelectorAll("strong").find((el) => el.textContent === "GREY");
 const offWord = wall.querySelectorAll("span").find((el) => el.textContent === "off");
 assert.match(greenWord.getAttribute("style"), /color:#15803d/);
+assert.match(greyWord.getAttribute("style"), /color:#6b7280/);
 assert.match(offWord.getAttribute("style"), /color:#6b7280/);
 assert.match(wall.getAttribute("style"), /position:fixed/);
 assert.equal(blocked.doc.querySelector(".fclm-condense-debug"), null);
