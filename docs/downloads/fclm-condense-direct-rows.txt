@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Condense Direct Rows (abelrigm)
 // @namespace    https://github.com/rigoabell/abelrigm_repository
-// @version      1.0.1
+// @version      1.0.2
 // @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Copy debug copies how the chart is built.
 // @author       abelrigm
 // @match        *://fclm-portal.amazon.com/*
@@ -537,19 +537,16 @@
   }
 
   function placeBar(doc, chart, spec, title) {
-    var bar = doc.createElement('div');
-    bar.className = 'fclm-direct-merged-bar direct';
+    var bar = doc.createElement('p');
+    bar.className = 'time-segment fclm-direct-merged-bar direct';
     bar.setAttribute('title', title);
     var unit = spec.unit === '%' ? '%' : 'px';
     var left = Math.round(spec.left * 100) / 100;
     var minWidth = unit === '%' ? 0.02 : 2;
     var width = Math.max(minWidth, Math.round(spec.width * 100) / 100);
-    var height = spec.height || 12;
-    var box = unit === '%'
-      ? 'position:absolute;top:1px;bottom:1px;height:auto;'
-      : 'position:absolute;top:2px;height:' + height + 'px;';
     bar.setAttribute('style',
-      box + 'left:' + left + unit +
+      'position:absolute;top:1px;height:14px;margin:0;padding:0;' +
+      'left:' + left + unit +
       ';width:' + width + unit +
       ';background:' + safeColor(spec.color) +
       ';border-radius:1px;z-index:2;');
@@ -754,9 +751,13 @@
 
   function describeChart(cell) {
     if (!cell) return '(no chart cell)';
-    var nodes = list(cell.querySelectorAll('div, span, img, p, .time-segment')).filter(function (el) {
-      return !el.classList || !el.classList.contains('fclm-direct-merged-bar');
-    }).slice(0, 12);
+    var nodes = list(cell.querySelectorAll('div, span, img, p, .time-segment'));
+    nodes.sort(function (a, b) {
+      var aMerged = a.classList && a.classList.contains('fclm-direct-merged-bar') ? 0 : 1;
+      var bMerged = b.classList && b.classList.contains('fclm-direct-merged-bar') ? 0 : 1;
+      return aMerged - bMerged;
+    });
+    nodes = nodes.slice(0, 12);
     if (!nodes.length) return 'html=' + clip(cell.innerHTML, 400);
     return nodes.map(function (el) {
       var bg = colorOf(el, el.getAttribute('style') || '');
@@ -813,7 +814,7 @@
   }
 
   function debugReport(doc) {
-    var lines = ['FCLM Condense Direct Rows debug 1.0.1'];
+    var lines = ['FCLM Condense Direct Rows debug 1.0.2'];
     lines.push('url: ' + pageHref(doc));
     lines.push('title: ' + clip(doc && doc.title, 160));
     legendLines(doc).forEach(function (line) { lines.push(line); });
@@ -923,7 +924,7 @@
       'tr.fclm-direct-collapsed{display:none !important}',
       '.fclm-direct-source-hidden{display:none !important}',
       'td.time-sgement-holder, td.time-segment-holder{position:relative}',
-      '.fclm-direct-merged-bar{box-sizing:border-box;background:#9900cc}'
+      'p.time-segment.fclm-direct-merged-bar{box-sizing:border-box;position:absolute;top:1px;height:14px;margin:0;padding:0;background:#9900cc;z-index:2}'
     ].join('\n');
     var parent = doc.head || doc.documentElement;
     if (parent && parent.appendChild) parent.appendChild(style);
