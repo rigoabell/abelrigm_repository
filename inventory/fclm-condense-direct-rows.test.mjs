@@ -6,12 +6,12 @@ const root = new URL("../", import.meta.url);
 const src = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.user.js", root), "utf8");
 const published = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.txt", root), "utf8");
 assert.equal(published, src);
-assert.match(src, /@version\s+1\.0\.1/);
+assert.match(src, /@version\s+1\.0\.2/);
 assert.match(src, /raw\.githubusercontent\.com\/rigoabell\/abelrigm_repository\/main\/docs\/downloads\/fclm-condense-direct-rows\.user\.js/);
 
 const catalog = JSON.parse(fs.readFileSync(new URL("docs/data/tampermonkey.json", root), "utf8"));
 const entry = catalog.find((item) => item.id === "fclm-condense-direct-rows");
-assert.equal(entry.version, "1.0.1");
+assert.equal(entry.version, "1.0.2");
 assert.equal(entry.file, "downloads/fclm-condense-direct-rows.txt");
 assert.match(entry.detail, /one purple/);
 assert.match(entry.detail, /Copy debug/);
@@ -441,6 +441,43 @@ assert.equal(percentBars.length, 1);
 assert.match(percentBars[0], /left:30\.57%/);
 assert.match(percentBars[0], /width:1\.37%/);
 assert.match(percentBars[0], /background:#9900cc/);
+assert.match(percentBars[0], /height:14px/);
+assert.match(percentBars[0], /top:1px/);
+assert.doesNotMatch(percentBars[0], /bottom:/);
+assert.doesNotMatch(percentBars[0], /height:auto/);
+assert.equal(percent.table.querySelector(".fclm-direct-merged-bar").tagName, "P");
+assert.equal(percent.table.querySelector(".fclm-direct-merged-bar").classList.contains("time-segment"), true);
+percentApi.condenseTable(percent.table);
+assert.equal(mergedBars(percent.table).length, 1);
+const percentReport = percentApi.debugReport(percent.doc);
+assert.match(percentReport, /fclm-direct-merged-bar/);
+assert.match(percentReport, /height:14px/);
+assert.match(percentReport, /width:1\.37%/);
+
+const liveSpan = [
+  [30.5671, 0.28741], [30.8545, 0.103175], [30.9577, 0.978923], [31.9366, 0.123657],
+  [32.0602, 0.964417], [33.0247, 0.084537], [33.1092, 0.460086], [33.5693, 0.285608],
+  [33.8549, 0.502988], [34.3579, 0.0834676], [34.4413, 0.153573], [34.5949, 0.335656],
+  [34.9306, 0.0717801], [35.0024, 0.416692], [35.419, 0.29134], [35.7104, 0.0628241],
+  [35.7732, 0.924051], [36.6973, 0.0611632], [36.7584, 0.182042],
+];
+const live = buildTable(liveSpan.map(([left, width], index) => ({
+  className: "function-seg direct",
+  name: index % 2 ? "C-Returns Processed\u2666C-Return Bypass" : "C-Returns Processed\u2666Primary Grading",
+  start: "12/10/26 07:20:09",
+  end: "12/10/26 07:21:09",
+  duration: "01:00",
+  percent: { left, width },
+})));
+const liveApi = load(live.doc, false);
+const liveResult = liveApi.condenseTable(live.table);
+assert.equal(liveResult.hidden, 18);
+assert.equal(liveResult.stretches, 1);
+const liveBars = mergedBars(live.table);
+assert.equal(liveBars.length, 1);
+assert.match(liveBars[0], /left:30\.57%/);
+assert.match(liveBars[0], /width:6\.37%/);
+assert.match(liveBars[0], /height:14px/);
 assert.equal(text(percent.table.querySelectorAll("tr")[2].children[0].textContent), "C-Returns Processed · Primary Grading, C-Return Bypass");
 assert.equal(text(percent.table.querySelectorAll("tr")[2].children[3].textContent), "19:42");
 assert.equal(percent.table.querySelectorAll("p.time-segment")[1].style.display, "none");
