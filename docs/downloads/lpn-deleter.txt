@@ -1,14 +1,18 @@
 // ==UserScript==
 // @name         LPN Deleter (abelrigm)
 // @namespace    rigo.lpn.deleter
-// @version      2.6
-// @description  Collapsible panel; open/closed state persists across reloads.
+// @version      2.7
+// @description  Deletes LPNs on AFT Delete Items after a 5-hour grant.
 // @match        https://aft-qt-na.aka.amazon.com/app/deleteitems*
 // @match        https://qt.na.aftx.amazonoperations.app/app/deleteitems*
 // @run-at       document-idle
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_setClipboard
+// @grant        GM_xmlhttpRequest
+// @connect      abelrigm-inventory.rigoabell2.workers.dev
+// @updateURL    https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/lpn-deleter.user.js
+// @downloadURL  https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/lpn-deleter.user.js
 // ==/UserScript==
 
 (function () {
@@ -23,8 +27,13 @@
         pending: 'lpn_deleter_pending',
         dispositionReason: 'lpn_deleter_disposition',
         discoveredTitles: 'lpn_deleter_discovered_titles',
-        panelOpen: 'lpn_deleter_panel_open'
+        panelOpen: 'lpn_deleter_panel_open',
+        device: 'lpn_deleter_device',
+        accessName: 'lpn_deleter_access_name'
     };
+
+    const ACCESS_TOOL = 'lpn';
+    const ACCESS_URL = 'https://abelrigm-inventory.rigoabell2.workers.dev';
 
     const DISPOSITION_REASONS = {
         sweeping_missing: 'Sweeping out(Missing)',
@@ -483,12 +492,149 @@
         return true;
     }
 
+    // --- access grant: 5 hours, this browser only ---
+
+    let accessState = { state: 'checking', expiresAt: '', name: '', error: '' };
+    let accessCheckedAt = 0;
+    let accessPaint = '';
+    let accessNameEl = null;
+    let accessButtonEl = null;
+    let accessLineEl = null;
+
+    function accessDevice() {
+        let id = GM_getValue(KEYS.device, '');
+        if (!/^[a-f0-9]{32}$/.test(id)) {
+            const bytes = new Uint8Array(16);
+            crypto.getRandomValues(bytes);
+            id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+            GM_setValue(KEYS.device, id);
+        }
+        return id;
+    }
+
+    function accessAllows() {
+        if (accessState.state !== 'active') return false;
+        if (!accessState.expiresAt || Date.parse(accessState.expiresAt) <= Date.now()) return false;
+        if (Date.now() - accessCheckedAt > 90000) return false;
+        return true;
+    }
+
+    function accessLine() {
+        if (accessState.state === 'checking') return 'Checking access…';
+        if (accessState.state === 'pending') return 'Waiting for approval.';
+        if (accessState.state === 'denied') return 'Denied. Request again if you should have it.';
+        if (accessState.state === 'offline') return accessState.error || "Can't reach the access service.";
+        if (accessState.state === 'active' || accessState.state === 'expired') {
+            if (accessState.expiresAt && Date.parse(accessState.expiresAt) > Date.now()) {
+                if (Date.now() - accessCheckedAt > 90000) return 'Confirming access…';
+                const when = new Date(accessState.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                return 'Granted until ' + when + '.';
+            }
+            return 'Access ended. Request again.';
+        }
+        return 'Request access. A grant lasts 5 hours.';
+    }
+
+    function paintAccess() {
+        const line = accessLine();
+        let button = 'Request';
+        if (accessState.state === 'pending') button = 'Asked';
+        else if (accessAllows()) button = 'Granted';
+        const key = line + '|' + button;
+        if (key === accessPaint) return;
+        accessPaint = key;
+        if (accessLineEl) accessLineEl.textContent = line;
+        if (accessButtonEl) {
+            accessButtonEl.textContent = button;
+            accessButtonEl.disabled = button !== 'Request';
+            accessButtonEl.style.opacity = button === 'Request' ? '1' : '0.7';
+        }
+    }
+
+    function accessHttp(method, path, body) {
+        return new Promise((resolve) => {
+            GM_xmlhttpRequest({
+                method,
+                url: ACCESS_URL + path,
+                headers: body ? { 'Content-Type': 'application/json' } : {},
+                data: body ? JSON.stringify(body) : undefined,
+                timeout: 15000,
+                onload(res) {
+                    let data = {};
+                    try { data = JSON.parse(res.responseText || '{}'); } catch (error) { data = {}; }
+                    resolve({ status: res.status, data });
+                },
+                onerror() { resolve({ status: 0, data: {} }); },
+                ontimeout() { resolve({ status: 0, data: {} }); }
+            });
+        });
+    }
+
+    function applyAccess(data) {
+        accessState = {
+            state: data && data.state ? data.state : 'offline',
+            expiresAt: data && data.expiresAt ? data.expiresAt : '',
+            name: data && data.name ? data.name : '',
+            error: data && data.error ? data.error : ''
+        };
+        if (data && data.state && data.state !== 'offline') accessCheckedAt = Date.now();
+        if (!accessAllows() && enabled && accessState.state !== 'checking') setEnabled(false);
+        accessPaint = '';
+        paintAccess();
+    }
+
+    async function refreshAccess() {
+        const response = await accessHttp('POST', '/access/status', { tool: ACCESS_TOOL, device: accessDevice() });
+        if (!response.data || response.status === 0) {
+            applyAccess({ state: 'offline', error: "Can't reach the access service." });
+            return;
+        }
+        if (response.data.error || response.status >= 400) {
+            applyAccess({ state: 'offline', error: response.data.error || 'Access check failed.' });
+            return;
+        }
+        applyAccess(response.data);
+    }
+
+    async function askForAccess() {
+        const name = (accessNameEl && accessNameEl.value || '').trim();
+        GM_setValue(KEYS.accessName, name);
+        if (accessButtonEl) accessButtonEl.disabled = true;
+        const response = await accessHttp('POST', '/access/request', {
+            tool: ACCESS_TOOL,
+            name,
+            device: accessDevice()
+        });
+        if (!response.data || response.status === 0) {
+            applyAccess({ state: 'offline', error: "Can't reach the access service." });
+            return;
+        }
+        if (response.data.error || response.status >= 400) {
+            applyAccess({ state: 'offline', error: response.data.error || 'Request failed.' });
+            return;
+        }
+        applyAccess(response.data);
+    }
+
+    function syncToggle() {
+        const toggle = document.getElementById('lpn-deleter-toggle');
+        if (!toggle) return;
+        const on = enabled && accessAllows();
+        toggle.textContent = on ? 'On' : 'Off';
+        toggle.style.background = on ? '#059669' : '#888';
+    }
+
     // --- main step (from AFT Auto Click) ---
 
     function runStep() {
         const workflow = refreshWorkflowTitle();
         updateProgressUI();
+        paintAccess();
 
+        if (!accessAllows()) {
+            if (enabled && accessState.state !== 'checking') setEnabled(false);
+            return;
+        }
         if (!enabled) return;
         if (!canAct()) return;
 
@@ -608,8 +754,14 @@
     }
 
     function setEnabled(next) {
+        if (next && !accessAllows()) {
+            setStatus(accessLine());
+            syncToggle();
+            return;
+        }
         enabled = !!next;
         GM_setValue(KEYS.enabled, enabled);
+        syncToggle();
         setStatus(enabled ? 'On' : 'Off');
         updateProgressUI();
     }
@@ -672,6 +824,19 @@
                     ">Off</button>
                 </div>
             </div>
+            <div id="lpn-deleter-access" style="margin-bottom:8px;padding:8px;background:#fff7ed;border:1px solid #fdba74;border-radius:6px;">
+                <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Access · 5 hours</div>
+                <div style="display:flex;gap:6px;">
+                    <input id="lpn-deleter-access-name" placeholder="Your login" autocomplete="off" style="
+                        flex:1;min-width:0;height:28px;border:1px solid #888;border-radius:6px;padding:0 6px;font-size:12px;
+                    ">
+                    <button type="button" id="lpn-deleter-access-request" style="
+                        height:28px;border:none;border-radius:6px;padding:0 10px;
+                        background:#ff9900;color:#111;font-weight:700;font-size:12px;cursor:pointer;
+                    ">Request</button>
+                </div>
+                <div id="lpn-deleter-access-line" style="margin-top:6px;font-size:12px;color:#9a3412;">Checking access…</div>
+            </div>
             <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;">
                 <span style="font-weight:700;">Reason</span>
                 <select id="lpn-deleter-disposition" style="
@@ -721,15 +886,19 @@
         listEl.value = listText;
 
         const toggleEl = root.querySelector('#lpn-deleter-toggle');
-
-        function syncToggle() {
-            toggleEl.textContent = enabled ? 'On' : 'Off';
-            toggleEl.style.background = enabled ? '#059669' : '#888';
-        }
+        accessNameEl = root.querySelector('#lpn-deleter-access-name');
+        accessButtonEl = root.querySelector('#lpn-deleter-access-request');
+        accessLineEl = root.querySelector('#lpn-deleter-access-line');
+        accessNameEl.value = GM_getValue(KEYS.accessName, '');
+        accessNameEl.addEventListener('input', () => {
+            GM_setValue(KEYS.accessName, accessNameEl.value);
+        });
+        accessButtonEl.addEventListener('click', () => {
+            void askForAccess();
+        });
 
         toggleEl.addEventListener('click', () => {
             setEnabled(!enabled);
-            syncToggle();
         });
 
         root.querySelector('#lpn-deleter-close').addEventListener('click', () => setPanelOpen(false));
@@ -761,8 +930,9 @@
         root.querySelector('#lpn-deleter-debug').addEventListener('click', copyDebug);
 
         syncToggle();
+        paintAccess();
         updateProgressUI();
-        setStatus(enabled ? 'On' : 'Off');
+        setStatus(enabled && accessAllows() ? 'On' : 'Off');
         applyPanelOpenState();
     }
 
@@ -785,7 +955,9 @@
         const discovered = workflow.discoveredWorkflow;
         const report = {
             copiedAt: new Date().toISOString(),
-            scriptVersion: '2.6',
+            scriptVersion: '2.7',
+            access: accessState.state,
+            accessUntil: accessState.expiresAt || null,
             panelOpen,
             url: location.href,
             enabled,
@@ -843,6 +1015,8 @@
         reconcilePendingProcessed();
         buildPanel();
         startLoop();
+        void refreshAccess();
+        window.setInterval(() => { void refreshAccess(); }, 15000);
     }
 
     init();

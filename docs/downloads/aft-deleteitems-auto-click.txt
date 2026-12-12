@@ -1,12 +1,16 @@
 // ==UserScript==
 // @name        AFT DeleteItems Auto Click (abelrigm)
 // @namespace   http://tampermonkey.net/
-// @version     3.6.0
-// @description Queue containers, type them into the form, and click Continue.
+// @version     3.7.0
+// @description Queue containers and click through Delete Items after a 5-hour grant.
 // @match       https://aft-qt-na.aka.amazon.com/app/deleteitems*
 // @match       https://qt.na.aftx.amazonoperations.app/app/deleteitems*
 // @grant       GM_getValue
 // @grant       GM_setValue
+// @grant       GM_xmlhttpRequest
+// @connect     abelrigm-inventory.rigoabell2.workers.dev
+// @updateURL   https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/aft-deleteitems-auto-click.user.js
+// @downloadURL https://raw.githubusercontent.com/rigoabell/abelrigm_repository/main/docs/downloads/aft-deleteitems-auto-click.user.js
 // @run-at      document-idle
 // ==/UserScript==
 
@@ -19,8 +23,13 @@
         queueText: 'tm_container_queue_text',
         processed: 'tm_container_processed',
         pending: 'tm_container_pending',
-        dispositionReason: 'tm_disposition_reason'
+        dispositionReason: 'tm_disposition_reason',
+        device: 'tm_container_access_device',
+        accessName: 'tm_container_access_name'
     };
+
+    const ACCESS_TOOL = 'container';
+    const ACCESS_URL = 'https://abelrigm-inventory.rigoabell2.workers.dev';
 
     const DISPOSITION_REASONS = {
         sweeping_missing: 'Sweeping out(Missing)',
@@ -418,10 +427,138 @@
         return false;
     }
 
+    // --- access grant: 5 hours, this browser only ---
+
+    let accessState = { state: 'checking', expiresAt: '', name: '', error: '' };
+    let accessCheckedAt = 0;
+    let accessPaint = '';
+    let accessNameEl = null;
+    let accessButtonEl = null;
+    let accessLineEl = null;
+
+    function accessDevice() {
+        let id = GM_getValue(STORE_KEYS.device, '');
+        if (!/^[a-f0-9]{32}$/.test(id)) {
+            const bytes = new Uint8Array(16);
+            crypto.getRandomValues(bytes);
+            id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+            GM_setValue(STORE_KEYS.device, id);
+        }
+        return id;
+    }
+
+    function accessAllows() {
+        if (accessState.state !== 'active') return false;
+        if (!accessState.expiresAt || Date.parse(accessState.expiresAt) <= Date.now()) return false;
+        if (Date.now() - accessCheckedAt > 90000) return false;
+        return true;
+    }
+
+    function accessLine() {
+        if (accessState.state === 'checking') return 'Checking access…';
+        if (accessState.state === 'pending') return 'Waiting for approval.';
+        if (accessState.state === 'denied') return 'Denied. Request again if you should have it.';
+        if (accessState.state === 'offline') return accessState.error || "Can't reach the access service.";
+        if (accessState.state === 'active' || accessState.state === 'expired') {
+            if (accessState.expiresAt && Date.parse(accessState.expiresAt) > Date.now()) {
+                if (Date.now() - accessCheckedAt > 90000) return 'Confirming access…';
+                const when = new Date(accessState.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                return 'Granted until ' + when + '.';
+            }
+            return 'Access ended. Request again.';
+        }
+        return 'Request access. A grant lasts 5 hours.';
+    }
+
+    function paintAccess() {
+        const line = accessLine();
+        let button = 'Request';
+        if (accessState.state === 'pending') button = 'Asked';
+        else if (accessAllows()) button = 'Granted';
+        const key = line + '|' + button;
+        if (key === accessPaint) return;
+        accessPaint = key;
+        if (accessLineEl) accessLineEl.textContent = line;
+        if (accessButtonEl) {
+            accessButtonEl.textContent = button;
+            accessButtonEl.disabled = button !== 'Request';
+        }
+    }
+
+    function accessHttp(method, path, body) {
+        return new Promise((resolve) => {
+            GM_xmlhttpRequest({
+                method,
+                url: ACCESS_URL + path,
+                headers: body ? { 'Content-Type': 'application/json' } : {},
+                data: body ? JSON.stringify(body) : undefined,
+                timeout: 15000,
+                onload(res) {
+                    let data = {};
+                    try { data = JSON.parse(res.responseText || '{}'); } catch (error) { data = {}; }
+                    resolve({ status: res.status, data });
+                },
+                onerror() { resolve({ status: 0, data: {} }); },
+                ontimeout() { resolve({ status: 0, data: {} }); }
+            });
+        });
+    }
+
+    function applyAccess(data) {
+        accessState = {
+            state: data && data.state ? data.state : 'offline',
+            expiresAt: data && data.expiresAt ? data.expiresAt : '',
+            name: data && data.name ? data.name : '',
+            error: data && data.error ? data.error : ''
+        };
+        if (data && data.state && data.state !== 'offline') accessCheckedAt = Date.now();
+        if (!accessAllows() && enabled && accessState.state !== 'checking') setEnabled(false);
+        accessPaint = '';
+        paintAccess();
+    }
+
+    async function refreshAccess() {
+        const response = await accessHttp('POST', '/access/status', { tool: ACCESS_TOOL, device: accessDevice() });
+        if (!response.data || response.status === 0) {
+            applyAccess({ state: 'offline', error: "Can't reach the access service." });
+            return;
+        }
+        if (response.data.error || response.status >= 400) {
+            applyAccess({ state: 'offline', error: response.data.error || 'Access check failed.' });
+            return;
+        }
+        applyAccess(response.data);
+    }
+
+    async function askForAccess() {
+        const name = (accessNameEl && accessNameEl.value || '').trim();
+        GM_setValue(STORE_KEYS.accessName, name);
+        if (accessButtonEl) accessButtonEl.disabled = true;
+        const response = await accessHttp('POST', '/access/request', {
+            tool: ACCESS_TOOL,
+            name,
+            device: accessDevice()
+        });
+        if (!response.data || response.status === 0) {
+            applyAccess({ state: 'offline', error: "Can't reach the access service." });
+            return;
+        }
+        if (response.data.error || response.status >= 400) {
+            applyAccess({ state: 'offline', error: response.data.error || 'Request failed.' });
+            return;
+        }
+        applyAccess(response.data);
+    }
+
     function runStep() {
         refreshDebugState();
         updateProgressUI();
+        paintAccess();
 
+        if (!accessAllows()) {
+            if (enabled && accessState.state !== 'checking') setEnabled(false);
+            return;
+        }
         if (!enabled) return;
 
         if (!canAct()) return;
@@ -551,8 +688,9 @@
 
     function updateToggle() {
         if (!toggleEl) return;
-        toggleEl.textContent = enabled ? 'On' : 'Off';
-        toggleEl.classList.toggle('tm-on', enabled);
+        const on = enabled && accessAllows();
+        toggleEl.textContent = on ? 'On' : 'Off';
+        toggleEl.classList.toggle('tm-on', on);
     }
 
     function syncDispositionSelect() {
@@ -563,6 +701,11 @@
     }
 
     function setEnabled(next) {
+        if (next && !accessAllows()) {
+            updateStatus(accessLine());
+            updateToggle();
+            return;
+        }
         enabled = !!next;
         GM_setValue(STORE_KEYS.enabled, enabled);
         updateToggle();
@@ -587,6 +730,8 @@
             `Time: ${new Date().toISOString()}`,
             `URL: ${debugState.url}`,
             `Enabled: ${enabled}`,
+            `Access: ${accessState.state}`,
+            `Access until: ${accessState.expiresAt || 'none'}`,
             `Collapsed: ${collapsed}`,
             `Status: ${debugState.status}`,
             `Last action: ${debugState.lastAction}`,
@@ -850,6 +995,52 @@
                 grid-column: 1 / -1;
                 color: #94a3b8;
             }
+            #tm-auto-click-access {
+                margin-bottom: 6px;
+                padding: 6px;
+                border-radius: 6px;
+                background: rgba(255, 153, 0, 0.12);
+                border: 1px solid rgba(255, 153, 0, 0.45);
+            }
+            #tm-auto-click-access .tm-access-label {
+                font-size: 10px;
+                font-weight: 700;
+                margin-bottom: 4px;
+            }
+            #tm-auto-click-access-name {
+                width: 100%;
+                box-sizing: border-box;
+                height: 22px;
+                margin-bottom: 4px;
+                border-radius: 6px;
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                background: rgba(0, 0, 0, 0.25);
+                color: #f1f5f9;
+                font-size: 10px;
+                padding: 0 6px;
+            }
+            #tm-auto-click-access-request {
+                width: 100%;
+                height: 22px;
+                border: none;
+                border-radius: 6px;
+                background: #ff9900;
+                color: #111;
+                font-size: 10px;
+                font-weight: 700;
+                cursor: pointer;
+            }
+            #tm-auto-click-access-request:disabled {
+                background: #475569;
+                color: #e2e8f0;
+                cursor: default;
+            }
+            #tm-auto-click-access-line {
+                margin-top: 4px;
+                font-size: 10px;
+                line-height: 1.3;
+                color: #fdba74;
+            }
         `;
         document.head.appendChild(style);
     }
@@ -884,6 +1075,31 @@
 
         headerRow.appendChild(title);
         headerRow.appendChild(toggleEl);
+
+        const accessEl = document.createElement('div');
+        accessEl.id = 'tm-auto-click-access';
+        const accessLabel = document.createElement('div');
+        accessLabel.className = 'tm-access-label';
+        accessLabel.textContent = 'Access · 5 hours';
+        accessNameEl = document.createElement('input');
+        accessNameEl.id = 'tm-auto-click-access-name';
+        accessNameEl.placeholder = 'Your login';
+        accessNameEl.autocomplete = 'off';
+        accessNameEl.value = GM_getValue(STORE_KEYS.accessName, '');
+        accessNameEl.addEventListener('input', () => {
+            GM_setValue(STORE_KEYS.accessName, accessNameEl.value);
+        });
+        accessButtonEl = document.createElement('button');
+        accessButtonEl.id = 'tm-auto-click-access-request';
+        accessButtonEl.type = 'button';
+        accessButtonEl.textContent = 'Request';
+        accessButtonEl.addEventListener('click', () => {
+            void askForAccess();
+        });
+        accessLineEl = document.createElement('div');
+        accessLineEl.id = 'tm-auto-click-access-line';
+        accessLineEl.textContent = 'Checking access…';
+        accessEl.append(accessLabel, accessNameEl, accessButtonEl, accessLineEl);
 
         statusEl = document.createElement('div');
         statusEl.id = 'tm-auto-click-status';
@@ -967,6 +1183,7 @@
         actionsEl.appendChild(resetBtn);
 
         panelEl.appendChild(headerRow);
+        panelEl.appendChild(accessEl);
         panelEl.appendChild(statusEl);
         panelEl.appendChild(progressEl);
         panelEl.appendChild(dispositionRow);
@@ -984,8 +1201,9 @@
 
         syncDispositionSelect();
         updateToggle();
+        paintAccess();
         refreshDebugState();
-        updateStatus(enabled ? 'Armed' : 'Off');
+        updateStatus(enabled && accessAllows() ? 'Armed' : 'Off');
         updateProgressUI();
         setCollapsed(collapsed);
     }
@@ -1005,4 +1223,6 @@
     addStyles();
     buildUI();
     startLoop();
+    void refreshAccess();
+    window.setInterval(() => { void refreshAccess(); }, 15000);
 })();
