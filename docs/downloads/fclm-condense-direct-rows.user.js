@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         FCLM Condense Direct Rows (abelrigm)
 // @namespace    https://github.com/rigoabell/abelrigm_repository
-// @version      1.0.3
-// @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Font slider, bold durations, and hide clocked-in rows.
+// @version      1.0.4
+// @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Hide or show the clocked-in rows.
 // @author       abelrigm
 // @match        *://fclm-portal.amazon.com/*
 // @match        *://*.fclm-portal.amazon.com/*
@@ -20,9 +20,7 @@
   // Consecutive purple rows become one row. Clock, indirect, and time off task stay.
   var GAP_MINUTES = 5;
   var PURPLE = '#9900cc';
-  var FONT_KEY = 'fclm-condense-font-scale';
   var CLOCK_KEY = 'fclm-condense-hide-clock';
-  var fontScale = 1;
   var hideClock = false;
   var ganttCache = typeof WeakMap === 'function' ? new WeakMap() : null;
 
@@ -374,40 +372,9 @@
         mins += 1;
         seconds = 0;
       }
-      return annotateDuration(mins + ':' + String(seconds).padStart(2, '0'));
+      return mins + ':' + String(seconds).padStart(2, '0');
     }
     return (Math.round(total * 100) / 100).toFixed(2);
-  }
-
-  function annotateDuration(text) {
-    var core = String(text || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
-    if (!core || core.indexOf(':') === -1) return core;
-    var parts = core.split(':');
-    if (parts.length !== 2) return core;
-    var minuteCount = Number(parts[0]);
-    var seconds = Number(parts[1]);
-    if (!isFinite(minuteCount) || !isFinite(seconds)) return core;
-    seconds = Math.round(seconds);
-    if (seconds === 60) {
-      minuteCount += 1;
-      seconds = 0;
-    }
-    if (minuteCount < 60) return core;
-    var hours = Math.floor(minuteCount / 60);
-    var mins = minuteCount % 60;
-    return core + ' (' + hours + ' h, ' + mins + 'm, ' + seconds + 's)';
-  }
-
-  function clampScale(value) {
-    var n = parseFloat(value);
-    if (!isFinite(n)) return 1;
-    return Math.min(3, Math.max(1, Math.round(n * 10) / 10));
-  }
-
-  function scaleLabel(scale) {
-    var rounded = Math.round(Number(scale) * 10) / 10;
-    var text = rounded % 1 === 0 ? rounded.toFixed(0) : String(rounded);
-    return text + '\u00d7';
   }
 
   function readPref(key) {
@@ -425,8 +392,6 @@
   }
 
   function loadPrefs() {
-    var storedScale = parseFloat(readPref(FONT_KEY));
-    if (isFinite(storedScale)) fontScale = clampScale(storedScale);
     hideClock = readPref(CLOCK_KEY) === '1';
   }
 
@@ -702,20 +667,6 @@
     return bar;
   }
 
-  function applyFontScale(table, scale) {
-    if (!table || !table.style) return;
-    var size = clampScale(scale);
-    if (size <= 1) {
-      table.style.fontSize = '';
-      if (table.style.removeProperty) table.style.removeProperty('--fclm-font-scale');
-      if (table.classList) table.classList.remove('fclm-font-scaled');
-      return;
-    }
-    table.style.fontSize = (Math.round(size * 1000) / 10) + '%';
-    if (table.style.setProperty) table.style.setProperty('--fclm-font-scale', String(size));
-    if (table.classList) table.classList.add('fclm-font-scaled');
-  }
-
   function applyClockVisibility(table) {
     dataRows(table).forEach(function (row) {
       if (!isClockedInRow(row) || !row.classList) return;
@@ -724,71 +675,18 @@
     });
   }
 
-  function applyDurationFormat(table) {
-    dataRows(table).forEach(function (row) {
-      var cell = columnCells(row).duration;
-      if (!cell) return;
-      if (String(cell.tagName || '').toUpperCase() === 'TH') return;
-      var next = annotateDuration(cellText(cell));
-      if (cell.classList) cell.classList.add('fclm-duration');
-      if (cell.style && cell.style.setProperty) cell.style.setProperty('font-weight', '700', 'important');
-      else if (cell.style) cell.style.fontWeight = '700';
-      if (next && next !== cellText(cell)) setCellText(cell, next);
-    });
-  }
-
-  function syncReadouts(doc) {
+  function syncClockButtons(doc) {
     if (!doc || !doc.querySelectorAll) return;
-    list(doc.querySelectorAll('.fclm-font-scale')).forEach(function (el) {
-      el.value = String(fontScale);
-    });
-    list(doc.querySelectorAll('.fclm-font-readout')).forEach(function (el) {
-      el.textContent = scaleLabel(fontScale);
-    });
     list(doc.querySelectorAll('.fclm-clock-toggle')).forEach(function (el) {
       el.textContent = hideClock ? 'Show clocked-in rows' : 'Hide clocked-in rows';
     });
   }
 
-  function publishChrome(doc) {
+  function publishClock(doc) {
     findTables(doc).forEach(function (table) {
-      applyFontScale(table, fontScale);
       applyClockVisibility(table);
     });
-    syncReadouts(doc);
-  }
-
-  function addFontControl(bar, doc) {
-    var label = doc.createElement('label');
-    label.className = 'fclm-font-label';
-    label.setAttribute('style', 'display:inline-flex;align-items:center;gap:6px;');
-    var caption = doc.createElement('span');
-    caption.textContent = 'Font';
-    var slider = doc.createElement('input');
-    slider.type = 'range';
-    slider.className = 'fclm-font-scale';
-    slider.min = '1';
-    slider.max = '3';
-    slider.step = '0.1';
-    slider.value = String(fontScale);
-    slider.setAttribute('min', '1');
-    slider.setAttribute('max', '3');
-    slider.setAttribute('step', '0.1');
-    slider.setAttribute('value', String(fontScale));
-    slider.setAttribute('title', 'Font size, from 1\u00d7 up to 3\u00d7');
-    slider.setAttribute('style', 'width:160px;cursor:pointer;margin:0;');
-    var readout = doc.createElement('span');
-    readout.className = 'fclm-font-readout';
-    readout.textContent = scaleLabel(fontScale);
-    slider.addEventListener('input', function () {
-      fontScale = clampScale(slider.value);
-      writePref(FONT_KEY, String(fontScale));
-      publishChrome(doc);
-    });
-    label.appendChild(caption);
-    label.appendChild(slider);
-    label.appendChild(readout);
-    bar.appendChild(label);
+    syncClockButtons(doc);
   }
 
   function addClockControl(bar, doc) {
@@ -801,7 +699,7 @@
       if (event && event.preventDefault) event.preventDefault();
       hideClock = !hideClock;
       writePref(CLOCK_KEY, hideClock ? '1' : '0');
-      publishChrome(doc);
+      publishClock(doc);
     });
     bar.appendChild(button);
   }
@@ -810,7 +708,6 @@
     if (!doc) return;
     var bar = placeToolbar(table, doc);
     if (!bar) return;
-    if (!bar.querySelector('.fclm-font-scale')) addFontControl(bar, doc);
     if (!bar.querySelector('.fclm-clock-toggle')) addClockControl(bar, doc);
   }
 
@@ -818,8 +715,6 @@
     if (!table) return;
     var doc = table.ownerDocument || (typeof document !== 'undefined' ? document : null);
     ensureControls(table, doc);
-    applyDurationFormat(table);
-    applyFontScale(table, fontScale);
     applyClockVisibility(table);
   }
 
@@ -1005,7 +900,7 @@
   }
 
   function debugReport(doc) {
-    var lines = ['FCLM Condense Direct Rows debug 1.0.3'];
+    var lines = ['FCLM Condense Direct Rows debug 1.0.4'];
     lines.push('url: ' + pageHref(doc));
     lines.push('title: ' + clip(doc && doc.title, 160));
     legendLines(doc).forEach(function (line) { lines.push(line); });
@@ -1116,8 +1011,6 @@
       'tr.fclm-clock-hidden{display:none !important}',
       '.fclm-direct-source-hidden{display:none !important}',
       'td.time-sgement-holder, td.time-segment-holder{position:relative}',
-      'table.ganttChart td.rightAlign, table.ganttChart td.fclm-duration{font-weight:700 !important}',
-      'table.fclm-font-scaled .time-segment{height:calc(14px * var(--fclm-font-scale, 1)) !important}',
       'p.time-segment.fclm-direct-merged-bar{box-sizing:border-box;position:absolute;top:1px;height:14px;margin:0;padding:0;background:#9900cc;z-index:2}'
     ].join('\n');
     var parent = doc.head || doc.documentElement;
