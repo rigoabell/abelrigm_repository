@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Condense Direct Rows (abelrigm)
 // @namespace    https://github.com/rigoabell/abelrigm_repository
-// @version      1.0.0
+// @version      1.0.1
 // @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Copy debug copies how the chart is built.
 // @author       abelrigm
 // @match        *://fclm-portal.amazon.com/*
@@ -19,7 +19,7 @@
   // Direct Function is the purple work bar. Each path change is its own row.
   // Consecutive purple rows become one row. Clock, indirect, and time off task stay.
   var GAP_MINUTES = 5;
-  var PURPLE = '#7b2cbf';
+  var PURPLE = '#9900cc';
   var ganttCache = typeof WeakMap === 'function' ? new WeakMap() : null;
 
   function list(nodes) {
@@ -46,7 +46,7 @@
       }
       return null;
     }
-    var chart = byClass(/chart|gantt|timeline|graph/i) || tds[tds.length - 1] || null;
+    var chart = byClass(/chart|gantt|timeline|graph|time-sgement|time-segment/i) || tds[tds.length - 1] || null;
     var duration = byClass(/rightalign|duration/i);
     if (!duration && tds.length >= 5) duration = tds[3];
     if (duration === chart) duration = null;
@@ -162,7 +162,6 @@
   }
 
   function boxBars(cell) {
-    var chartW = chartWidth(cell);
     var nodes = list(cell.querySelectorAll('div, span'));
     var out = [];
     for (var i = 0; i < nodes.length; i++) {
@@ -185,11 +184,6 @@
         unit = '%';
         width = widthPct;
         left = leftPct;
-        if (chartW > 0) {
-          unit = 'px';
-          width = widthPct / 100 * chartW;
-          left = leftPct / 100 * chartW;
-        }
       }
       if (left == null || !(width > 0)) continue;
       out.push({
@@ -204,10 +198,53 @@
     return out;
   }
 
+  function segmentBars(cell) {
+    if (!cell || !cell.querySelectorAll) return [];
+    var nodes = list(cell.querySelectorAll('.time-segment, p'));
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.classList && (el.classList.contains('fclm-direct-merged-bar') || el.classList.contains('fclm-direct-source-hidden'))) continue;
+      var isSegment = el.classList && el.classList.contains('time-segment');
+      if (!isSegment && String(el.tagName || '').toUpperCase() !== 'P') continue;
+      var style = el.getAttribute('style') || '';
+      var widthPct = pctProp(style, 'width');
+      var leftPct = pctProp(style, 'left');
+      if (leftPct == null) leftPct = pctProp(style, 'margin-left');
+      if (widthPct != null && leftPct != null) {
+        out.push({
+          left: leftPct,
+          width: widthPct,
+          height: 12,
+          unit: '%',
+          color: colorOf(el, style) || PURPLE,
+          el: el
+        });
+        continue;
+      }
+      var widthPx = pxProp(style, 'width');
+      var leftPx = pxProp(style, 'left');
+      if (leftPx == null) leftPx = pxProp(style, 'margin-left');
+      if (widthPx != null && leftPx != null) {
+        out.push({
+          left: leftPx,
+          width: widthPx,
+          height: pxProp(style, 'height') || 12,
+          unit: 'px',
+          color: colorOf(el, style) || PURPLE,
+          el: el
+        });
+      }
+    }
+    return out;
+  }
+
   function geometries(cell) {
     if (!cell || !cell.querySelectorAll) return [];
+    var segments = segmentBars(cell);
+    if (segments.length) return segments;
     var rects = [];
-    list(cell.querySelectorAll('div, span, img')).forEach(function (el) {
+    list(cell.querySelectorAll('div, span, img, p')).forEach(function (el) {
       if (!el.classList || el.classList.contains('fclm-direct-merged-bar') || el.classList.contains('fclm-direct-source-hidden')) return;
       var rect = rectBar(el, cell);
       if (!rect) return;
@@ -395,14 +432,26 @@
     el.removeAttribute('data-fclm-display');
   }
 
-  function pathName(name) {
-    return String(name || '').replace(/[♦◆]/g, '').replace(/\s+/g, ' ').trim();
+  function splitPath(name) {
+    var parts = String(name || '').split(/\s*[♦◆]\s*/).map(function (part) {
+      return part.replace(/\s+/g, ' ').trim();
+    }).filter(Boolean);
+    return { prefix: parts[0] || '', suffix: parts.slice(1).join(' · ') };
   }
 
   function labelFor(names) {
-    var shown = names.slice(0, 3).join(' · ');
-    var extra = names.length > 3 ? ' +' + (names.length - 3) : '';
-    return 'Direct work · ' + shown + extra;
+    var prefixes = [];
+    var suffixes = [];
+    names.forEach(function (name) {
+      var parsed = splitPath(name);
+      if (parsed.prefix && prefixes.indexOf(parsed.prefix) === -1) prefixes.push(parsed.prefix);
+      if (parsed.suffix && suffixes.indexOf(parsed.suffix) === -1) suffixes.push(parsed.suffix);
+    });
+    if (prefixes.length === 1 && suffixes.length) return prefixes[0] + ' · ' + suffixes.join(', ');
+    var shown = names.slice(0, 3).map(function (name) {
+      return String(name).replace(/\s*[♦◆]\s*/g, ' · ');
+    }).join(' · ');
+    return 'Direct work · ' + shown + (names.length > 3 ? ' +' + (names.length - 3) : '');
   }
 
   function withMinutes(geoms, minutes) {
@@ -493,12 +542,16 @@
     bar.setAttribute('title', title);
     var unit = spec.unit === '%' ? '%' : 'px';
     var left = Math.round(spec.left * 100) / 100;
-    var width = Math.max(2, Math.round(spec.width * 100) / 100);
-    var height = spec.height || 14;
+    var minWidth = unit === '%' ? 0.02 : 2;
+    var width = Math.max(minWidth, Math.round(spec.width * 100) / 100);
+    var height = spec.height || 12;
+    var box = unit === '%'
+      ? 'position:absolute;top:1px;bottom:1px;height:auto;'
+      : 'position:absolute;top:2px;height:' + height + 'px;';
     bar.setAttribute('style',
-      'position:absolute;top:2px;left:' + left + unit +
+      box + 'left:' + left + unit +
       ';width:' + width + unit +
-      ';height:' + height + 'px;background:' + safeColor(spec.color) +
+      ';background:' + safeColor(spec.color) +
       ';border-radius:1px;z-index:2;');
     chart.appendChild(bar);
     return bar;
@@ -513,7 +566,7 @@
       return {
         row: row,
         cols: cols,
-        name: pathName(cellText(cols.name)),
+        name: cellText(cols.name),
         startText: cellText(cols.start),
         endText: cellText(cols.end),
         durationText: cellText(cols.duration),
@@ -701,7 +754,7 @@
 
   function describeChart(cell) {
     if (!cell) return '(no chart cell)';
-    var nodes = list(cell.querySelectorAll('div, span, img')).filter(function (el) {
+    var nodes = list(cell.querySelectorAll('div, span, img, p, .time-segment')).filter(function (el) {
       return !el.classList || !el.classList.contains('fclm-direct-merged-bar');
     }).slice(0, 12);
     if (!nodes.length) return 'html=' + clip(cell.innerHTML, 400);
@@ -760,7 +813,7 @@
   }
 
   function debugReport(doc) {
-    var lines = ['FCLM Condense Direct Rows debug 1.0.0'];
+    var lines = ['FCLM Condense Direct Rows debug 1.0.1'];
     lines.push('url: ' + pageHref(doc));
     lines.push('title: ' + clip(doc && doc.title, 160));
     legendLines(doc).forEach(function (line) { lines.push(line); });
@@ -869,7 +922,8 @@
     style.textContent = [
       'tr.fclm-direct-collapsed{display:none !important}',
       '.fclm-direct-source-hidden{display:none !important}',
-      '.fclm-direct-merged-bar{box-sizing:border-box}'
+      'td.time-sgement-holder, td.time-segment-holder{position:relative}',
+      '.fclm-direct-merged-bar{box-sizing:border-box;background:#9900cc}'
     ].join('\n');
     var parent = doc.head || doc.documentElement;
     if (parent && parent.appendChild) parent.appendChild(style);

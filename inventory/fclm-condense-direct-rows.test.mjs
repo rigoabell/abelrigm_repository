@@ -6,12 +6,12 @@ const root = new URL("../", import.meta.url);
 const src = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.user.js", root), "utf8");
 const published = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.txt", root), "utf8");
 assert.equal(published, src);
-assert.match(src, /@version\s+1\.0\.0/);
+assert.match(src, /@version\s+1\.0\.1/);
 assert.match(src, /raw\.githubusercontent\.com\/rigoabell\/abelrigm_repository\/main\/docs\/downloads\/fclm-condense-direct-rows\.user\.js/);
 
 const catalog = JSON.parse(fs.readFileSync(new URL("docs/data/tampermonkey.json", root), "utf8"));
 const entry = catalog.find((item) => item.id === "fclm-condense-direct-rows");
-assert.equal(entry.version, "1.0.0");
+assert.equal(entry.version, "1.0.1");
 assert.equal(entry.file, "downloads/fclm-condense-direct-rows.txt");
 assert.match(entry.detail, /one purple/);
 assert.match(entry.detail, /Copy debug/);
@@ -222,6 +222,13 @@ function cell(doc, className, text) {
   return node;
 }
 
+function percentBar(doc, left, width) {
+  const node = doc.createElement("p");
+  node.className = "time-segment";
+  node.setAttribute("style", `left:${left}%; width:${width}%;`);
+  return node;
+}
+
 function bar(doc, left, width, color) {
   const node = doc.createElement("div");
   node.className = "segment direct";
@@ -251,7 +258,9 @@ function buildTable(specs) {
   specs.forEach((spec) => {
     const graphic = spec.image
       ? null
-      : bar(doc, spec.left, spec.width, spec.color);
+      : (spec.percent
+        ? percentBar(doc, spec.percent.left, spec.percent.width)
+        : bar(doc, spec.left, spec.width, spec.color));
     const tr = row(doc, spec.className, [spec.name, spec.start, spec.end, spec.duration, ""], graphic);
     if (spec.image) {
       const chart = tr.children[4];
@@ -417,6 +426,26 @@ assert.match(report, /function-seg direct/);
 assert.match(report, /OnClock\/Paid/);
 assert.match(report, /margin-left: 67px/);
 assert.match(report, /consecutive work runs:/);
+const percent = buildTable([
+  { className: "function-seg indirect", name: "C-Returns Processed\u2666Primary Grading", start: "12/10/26 06:56:00", end: "12/10/26 07:20:09", duration: "24:09", percent: { left: 28.89, width: 1.68 } },
+  { className: "function-seg direct", name: "C-Returns Processed\u2666Primary Grading", start: "12/10/26 07:20:09", end: "12/10/26 07:24:18", duration: "04:08", percent: { left: 30.57, width: 0.29 } },
+  { className: "function-seg direct", name: "C-Returns Processed\u2666C-Return Bypass", start: "12/10/26 07:24:18", end: "12/10/26 07:25:47", duration: "01:29", percent: { left: 30.85, width: 0.1 } },
+  { className: "function-seg direct", name: "C-Returns Processed\u2666Primary Grading", start: "12/10/26 07:25:47", end: "12/10/26 07:39:53", duration: "14:05", percent: { left: 30.96, width: 0.98 } },
+]);
+const percentApi = load(percent.doc, false);
+const percentResult = percentApi.condenseTable(percent.table);
+assert.equal(percentResult.hidden, 2);
+assert.equal(percentResult.stretches, 1);
+const percentBars = mergedBars(percent.table);
+assert.equal(percentBars.length, 1);
+assert.match(percentBars[0], /left:30\.57%/);
+assert.match(percentBars[0], /width:1\.37%/);
+assert.match(percentBars[0], /background:#9900cc/);
+assert.equal(text(percent.table.querySelectorAll("tr")[2].children[0].textContent), "C-Returns Processed · Primary Grading, C-Return Bypass");
+assert.equal(text(percent.table.querySelectorAll("tr")[2].children[3].textContent), "19:42");
+assert.equal(percent.table.querySelectorAll("p.time-segment")[1].style.display, "none");
+assert.equal(visibleNames(percent.table).includes("C-Returns Processed\u2666Primary Grading"), true);
+assert.equal(percentApi.isPurple("rgb(153, 0, 204)"), true);
 assert.equal(api.isPurple("#7b2cbf"), true);
 assert.equal(api.isPurple("#2e8b57"), false);
 assert.equal(api.isPurple("rgb(51, 102, 204)"), false);
