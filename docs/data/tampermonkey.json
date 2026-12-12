@@ -302,7 +302,7 @@
     "category": "FCLM",
     "summary": "Collapse consecutive direct-work rows on Time Details into one purple row.",
     "detail": "On FCLM Time Details, each path change is its own purple row. Consecutive direct-work rows become one purple bar. A clock, indirect, or time-off-task row still starts a new stretch. Show each path puts the original rows back. Copy debug, at the top center, copies how the chart is built.",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "runsOn": "fclm-portal.amazon.com time details",
     "file": "downloads/fclm-condense-direct-rows.txt",
     "downloadName": "FCLM Condense Direct Rows (abelrigm).txt"
