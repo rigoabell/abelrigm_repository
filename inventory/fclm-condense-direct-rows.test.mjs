@@ -6,15 +6,17 @@ const root = new URL("../", import.meta.url);
 const src = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.user.js", root), "utf8");
 const published = fs.readFileSync(new URL("docs/downloads/fclm-condense-direct-rows.txt", root), "utf8");
 assert.equal(published, src);
-assert.match(src, /@version\s+1\.0\.4/);
+assert.match(src, /@version\s+1\.0\.5/);
 assert.match(src, /raw\.githubusercontent\.com\/rigoabell\/abelrigm_repository\/main\/docs\/downloads\/fclm-condense-direct-rows\.user\.js/);
 
 const catalog = JSON.parse(fs.readFileSync(new URL("docs/data/tampermonkey.json", root), "utf8"));
 const entry = catalog.find((item) => item.id === "fclm-condense-direct-rows");
-assert.equal(entry.version, "1.0.4");
+assert.equal(entry.version, "1.0.5");
 assert.equal(entry.file, "downloads/fclm-condense-direct-rows.txt");
 assert.match(entry.detail, /one purple/);
-assert.match(entry.detail, /Copy debug/);
+assert.match(entry.detail, /Hide clocked-in/);
+assert.match(entry.detail, /Whomst edited/);
+assert.doesNotMatch(src, /Copy debug/);
 assert.equal(entry.category, "FCLM");
 
 function matches(el, sel) {
@@ -410,10 +412,7 @@ const bootDoc = buildTable([
   { className: "function-seg direct", name: "Pack>Singles", start: "12/10/26 06:30:00", end: "12/10/26 07:00:00", duration: "30.00", left: 30, width: 30 },
 ]);
 load(bootDoc.doc, true);
-const debugButton = bootDoc.doc.querySelector(".fclm-condense-debug");
-assert.equal(debugButton.textContent, "Copy debug");
-assert.match(debugButton.getAttribute("style"), /left:50%/);
-assert.match(debugButton.getAttribute("style"), /top:8px/);
+assert.equal(bootDoc.doc.querySelector(".fclm-condense-debug"), null);
 assert.equal(visibleNames(bootDoc.table).filter((name) => name.indexOf("Pack>Singles") !== -1).length, 1);
 const toggle = bootDoc.doc.querySelector(".fclm-condense-direct-toggle");
 assert.equal(toggle.textContent, "Show each path");
@@ -522,5 +521,25 @@ const exactHour = buildTable([
 ]);
 load(exactHour.doc, false).condenseTable(exactHour.table);
 assert.equal(text(exactHour.table.querySelectorAll("tr")[1].children[3].textContent), "60:00");
+
+const blocked = buildTable([
+  { className: "function-seg direct", name: "Pack>Singles", start: "12/10/26 06:00:00", end: "12/10/26 06:30:00", duration: "30:00", left: 0, width: 30 },
+  { className: "function-seg direct", name: "Pack>Singles", start: "12/10/26 06:30:00", end: "12/10/26 07:00:00", duration: "30:00", left: 30, width: 30 },
+]);
+const whomstStyle = blocked.doc.createElement("style");
+whomstStyle.textContent = ".editor-name{color:#334155}.edit-history-select{width:100%}.previous-bucket{font-size:11px}";
+blocked.doc.head.appendChild(whomstStyle);
+load(blocked.doc, true);
+const wall = blocked.doc.getElementById("fclm-whomst-block");
+assert.ok(wall);
+assert.match(wall.textContent, /STOP/);
+assert.match(wall.textContent, /Whomst edited & Shift Code Display/);
+assert.match(wall.textContent, /puzzle-piece/);
+assert.match(wall.textContent, /F5/);
+assert.match(wall.textContent, /Do not turn off FCLM Condense Direct Rows/);
+assert.match(wall.getAttribute("style"), /position:fixed/);
+assert.equal(blocked.doc.querySelector(".fclm-condense-debug"), null);
+assert.equal(visibleNames(blocked.table).filter((name) => name === "Pack>Singles").length, 2);
+assert.equal(blocked.doc.body.style.overflow, "hidden");
 
 console.log("fclm condense direct rows tests passed");
