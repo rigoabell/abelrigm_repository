@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Condense Direct Rows (abelrigm)
 // @namespace    https://github.com/rigoabell/abelrigm_repository
-// @version      1.0.8
+// @version      1.0.9
 // @description  Collapse consecutive direct-work rows on FCLM Time Details into one purple row. Shows who edited time and the shift days. Blocks the page when Whomst edited is also on.
 // @author       abelrigm
 // @match        *://fclm-portal.amazon.com/*
@@ -834,6 +834,12 @@
     return String((doc && doc.URL) || '');
   }
 
+  function pageWantsDebug(doc) {
+    if (!doc || !doc.querySelector) return false;
+    if (/timeDetails|ppaTimeDetails/i.test(pageHref(doc))) return true;
+    return !!doc.querySelector('table.ganttChart, table[class*="gantt"], tr.function-seg, tr.clock-seg, tr[class*="function-seg"], tr[class*="clock-seg"]');
+  }
+
   function describeChart(cell) {
     if (!cell) return '(no chart cell)';
     var nodes = list(cell.querySelectorAll('div, span, img, p, .time-segment'));
@@ -899,7 +905,7 @@
   }
 
   function debugReport(doc) {
-    var lines = ['FCLM Condense Direct Rows debug 1.0.8'];
+    var lines = ['FCLM Condense Direct Rows debug 1.0.9'];
     lines.push('url: ' + pageHref(doc));
     lines.push('title: ' + clip(doc && doc.title, 160));
     legendLines(doc).forEach(function (line) { lines.push(line); });
@@ -1015,10 +1021,11 @@
       var el = doc.createElement(tag);
       if (style) el.setAttribute('style', style);
       parts.forEach(function (part) {
-        var node = doc.createElement(part.kind === 'bold' ? 'strong' : 'span');
+        var boldWord = part.kind === 'bold' || part.kind === 'green' || part.kind === 'grey';
+        var node = doc.createElement(boldWord ? 'strong' : 'span');
         node.textContent = part.text;
         if (part.kind === 'green') node.setAttribute('style', 'color:#15803d;');
-        if (part.kind === 'grey') node.setAttribute('style', 'color:#6b7280;');
+        if (part.kind === 'grey' || part.kind === 'muted') node.setAttribute('style', 'color:#6b7280;');
         el.appendChild(node);
       });
       return el;
@@ -1027,6 +1034,7 @@
     function bold(text) { return { kind: 'bold', text: text }; }
     function green(text) { return { kind: 'green', text: text }; }
     function grey(text) { return { kind: 'grey', text: text }; }
+    function muted(text) { return { kind: 'muted', text: text }; }
     var title = doc.createElement('h1');
     title.textContent = 'Two scripts are on. This page will not work.';
     title.setAttribute('style', 'font-size:26px;line-height:1.3;margin:8px 0 12px;');
@@ -1046,8 +1054,8 @@
     ], stepStyle));
     steps.appendChild(rich('li', [plain('Find '), bold(oldName), plain('.')], stepStyle));
     steps.appendChild(rich('li', [
-      plain('Click its switch so it turns off. '), green('Green'), plain(' is on. '),
-      grey('Grey'), plain(' is '), grey('off'), plain('.')
+      plain('Click its switch so it turns off. '), green('GREEN'), plain(' is on. '),
+      grey('GREY'), plain(' is '), muted('off'), plain('.')
     ], stepStyle));
     steps.appendChild(rich('li', [plain('Leave '), bold(newName), plain(' on.')], stepStyle));
     steps.appendChild(rich('li', [plain('Refresh the tab.')], stepStyle));
@@ -1409,12 +1417,64 @@
       });
   }
 
+  function copyText(doc, text) {
+    function fallback() {
+      var area = doc.createElement('textarea');
+      area.value = text;
+      area.setAttribute('style', 'position:fixed;left:-9999px;top:0');
+      (doc.body || doc.documentElement).appendChild(area);
+      if (area.select) area.select();
+      var ok = false;
+      try { ok = !!(doc.execCommand && doc.execCommand('copy')); } catch (err) { ok = false; }
+      if (area.remove) area.remove();
+      if (!ok) return Promise.reject(new Error('copy failed'));
+      return Promise.resolve();
+    }
+    var nav = typeof navigator !== 'undefined' ? navigator : null;
+    if (nav && nav.clipboard && nav.clipboard.writeText) {
+      try {
+        var pending = nav.clipboard.writeText(text);
+        if (pending && pending.catch) return pending.catch(function () { return fallback(); });
+        return Promise.resolve();
+      } catch (err) { return fallback(); }
+    }
+    return fallback();
+  }
+
+  function installDebug(doc) {
+    if (!doc || !doc.body || !pageWantsDebug(doc)) return;
+    if (doc.getElementById && doc.getElementById('fclm-condense-debug')) return;
+    var button = doc.createElement('button');
+    button.id = 'fclm-condense-debug';
+    button.type = 'button';
+    button.className = 'fclm-condense-debug';
+    button.textContent = 'Copy debug';
+    button.setAttribute('title', 'Copy how this Time Details chart is built');
+    button.setAttribute('style',
+      'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483646;' +
+      'padding:6px 12px;font:600 13px Arial,sans-serif;color:#fff;background:#7b2cbf;' +
+      'border:0;border-radius:999px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);');
+    button.addEventListener('click', function (event) {
+      if (event && event.preventDefault) event.preventDefault();
+      var report = debugReport(doc);
+      button.textContent = 'Copying...';
+      copyText(doc, report).then(function () {
+        button.textContent = 'Copied';
+      }).catch(function () {
+        button.textContent = 'Copy failed';
+      });
+      setTimeout(function () { button.textContent = 'Copy debug'; }, 1600);
+    });
+    doc.body.appendChild(button);
+  }
+
   function scan(doc) {
     if (whomstInstalled(doc)) {
       showWhomstBlock(doc);
       return;
     }
     ensureStyle(doc);
+    installDebug(doc);
     findTables(doc).forEach(function (table) {
       if (table.getAttribute('data-fclm-condense-mode') === 'expanded') {
         applyChartChrome(table);

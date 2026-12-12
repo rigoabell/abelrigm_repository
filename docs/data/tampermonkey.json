@@ -302,7 +302,7 @@
     "category": "FCLM",
     "summary": "Collapse consecutive direct-work rows on Time Details into one purple row.",
     "detail": "On FCLM Time Details, each path change is its own purple row. Consecutive direct-work rows become one purple bar the same thickness as the other time segments, spanning that stretch. A clock, indirect, or time-off-task row still starts a new stretch. Show each path puts the original rows back. Hide clocked-in rows removes the OnClock/Paid rows, and Show clocked-in rows puts them back. Edited rows show who changed the time, what it was before, and when. The shift code on the employee card shows which days that code works. If Whomst edited & Shift Code Display is also on, a full-page stop message blocks the page and walks through turning that script off in Firefox.",
-    "version": "1.0.8",
+    "version": "1.0.9",
     "runsOn": "fclm-portal.amazon.com time details",
     "file": "downloads/fclm-condense-direct-rows.txt",
     "downloadName": "FCLM Condense Direct Rows (abelrigm).txt"
